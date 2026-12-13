@@ -1,0 +1,36 @@
+error[E0277]: the column `name` is read-only
+  --> tests/ui/sql/write_view.rs:17:27
+   |
+17 |     sql!(UPDATE names SET name = "jack").execute()
+   |                           ^^^^ statements can't write this column
+   |
+   = help: the trait `writable_name` is not implemented for `sub60_sql::typing::ReadOnly`
+note: required by a bound in `writable`
+  --> tests/ui/sql/write_view.rs:17:27
+   |
+17 |     sql!(UPDATE names SET name = "jack").execute()
+   |                           ^^^^ required by this bound in `writable`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `names` doesn't have 2 columns
+  --> tests/ui/sql/write_view.rs:21:36
+   |
+21 |     sql!(INSERT INTO names VALUES (1, "john")).execute()
+   |                                    ^ the `INSERT` gives 2 values here
+   |
+help: the trait `sub60_sql::typing::HasColumns<2>` is not implemented for `names`
+  --> tests/ui/sql/write_view.rs:12:1
+   |
+12 | view!(pub names for Users = "CREATE VIEW names AS SELECT id, name FROM users");
+   | ^^^^^^^^^^^^^^^
+help: the trait `sub60_sql::typing::HasColumns<2>` is implemented for `users`
+  --> tests/ui/sql/write_view.rs:10:1
+   |
+10 | table!(pub users { id: i64, name: str });
+   | ^^^^^^^^^^^^^^^^
+note: required by a bound in `sub60_sql::typing::with_columns`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn with_columns<T: HasColumns<N>, const N: usize>(
+   |                        ^^^^^^^^^^^^^ required by this bound in `with_columns`
+   = note: this error originates in the macro `sql` which comes from the expansion of the macro `table` (in Nightly builds, run with -Z macro-backtrace for more info)

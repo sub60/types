@@ -1,0 +1,5 @@
+error: list the columns instead of using `*`
+  --> tests/ui/sql/wildcard.rs:15:17
+   |
+15 |     sql!(SELECT * FROM users).all()
+   |                 ^

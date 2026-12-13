@@ -1,0 +1,31 @@
+[package]
+name = "sub60-types"
+version.workspace = true
+edition.workspace = true
+
+[features]
+axum = ["dep:axum", "sub60-types-macros/axum"]
+
+[dependencies]
+bytes = { workspace = true }
+cauchy = { workspace = true }
+const_format = { workspace = true }
+crc32fast = { workspace = true }
+derive_more = { workspace = true, features = ["display"] }
+http = { workspace = true }
+nix-types = { workspace = true, features = ["schemars"] }
+percent-encoding = { workspace = true }
+rand_core = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde_urlencoded = { workspace = true }
+serde_with = { workspace = true }
+sha2 = { workspace = true }
+smol_str = { workspace = true, features = ["serde"] }
+sub60-types-macros = { workspace = true }
+
+axum = { workspace = true, optional = true }
+
+[lints]
+workspace = true

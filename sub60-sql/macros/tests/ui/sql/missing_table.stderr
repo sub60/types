@@ -1,0 +1,25 @@
+error[E0277]: `Users` has no table `userz`
+  --> tests/ui/sql/missing_table.rs:15:17
+   |
+15 |     sql!(SELECT name FROM userz).all()
+   |                 ^^^^ this table isn't in the schema
+   |
+help: the trait `names::table_userz` is not implemented for `Users`
+  --> tests/ui/sql/missing_table.rs:4:1
+   |
+ 4 | struct Users;
+   | ^^^^^^^^^^^^
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Users` has no table `userz`
+  --> tests/ui/sql/missing_table.rs:19:17
+   |
+19 |     sql!(SELECT id FROM userz).all()
+   |                 ^^ this table isn't in the schema
+   |
+help: the trait `ids::table_userz` is not implemented for `Users`
+  --> tests/ui/sql/missing_table.rs:4:1
+   |
+ 4 | struct Users;
+   | ^^^^^^^^^^^^
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

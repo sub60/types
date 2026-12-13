@@ -1,0 +1,5 @@
+error: this query has no table with this name
+  --> tests/ui/sql/unknown_qualifier.rs:15:37
+   |
+15 |     sql!(SELECT id FROM users WHERE x.id = 1).all()
+   |                                     ^

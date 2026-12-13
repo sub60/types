@@ -1,0 +1,268 @@
+use core::iter::{self, Chain, Once};
+
+use crate::{Fetch, FetchError, Query, Row, Schema, Statement, ValueRef};
+
+/// A trait for queries that run together in one transaction.
+pub trait Batch<'a> {
+    type Output;
+    type Schema: Schema;
+    type Statements: Iterator<Item = Statement<'a, Self::Schema>>;
+    type Decoder: Decoder<Output = Self::Output>;
+
+    /// Splits the batch into its statements and the decoder of their result
+    /// sets.
+    fn split(self) -> (Self::Statements, Self::Decoder);
+
+    /// Returns new [`Batch`] whose output is `f` applied to this batch's
+    /// output.
+    fn map<T, F: FnOnce(Self::Output) -> T>(self, f: F) -> Map<Self, F>
+    where
+        Self: Sized,
+    {
+        Map { inner: self, f }
+    }
+}
+
+/// A trait for building a batch's output from the result sets of its
+/// statements.
+pub trait Decoder {
+    type Output;
+
+    fn decode<R: ResultSets>(
+        self,
+        result_sets: &mut R,
+    ) -> Result<Self::Output, R::Error>;
+}
+
+/// A trait for the result sets of a batch's statements.
+pub trait ResultSets {
+    type Rows<'r>: Rows<Error = Self::Error>
+    where
+        Self: 'r;
+
+    type Error: From<FetchError>;
+
+    /// Returns the rows of the next statement.
+    fn next(&mut self) -> Result<Self::Rows<'_>, Self::Error>;
+}
+
+/// A trait for lending iterators over the rows of a result set.
+pub trait Rows {
+    type Row<'r>: Iterator<Item = ValueRef<'r>>
+    where
+        Self: 'r;
+
+    type Error;
+
+    /// Returns the next row, or `None` if there are no more rows.
+    fn next(&mut self) -> Option<Result<Self::Row<'_>, Self::Error>>;
+}
+
+/// A [`Batch`] whose output is transformed by a function.
+pub struct Map<I, F> {
+    inner: I,
+    f: F,
+}
+
+impl<'a, S: Schema, F: Fetch> Batch<'a> for Query<'a, S, F> {
+    type Output = F::Output;
+    type Schema = S;
+    type Statements = Once<Statement<'a, S>>;
+    type Decoder = F;
+
+    fn split(self) -> (Self::Statements, Self::Decoder) {
+        let (statement, fetch) = self.into_parts();
+        (iter::once(statement), fetch)
+    }
+}
+
+impl<'a, B: Batch<'a>, T, F: FnOnce(B::Output) -> T> Batch<'a> for Map<B, F> {
+    type Output = T;
+    type Schema = B::Schema;
+    type Statements = B::Statements;
+    type Decoder = Map<B::Decoder, F>;
+
+    fn split(self) -> (Self::Statements, Self::Decoder) {
+        let (statements, decoder) = self.inner.split();
+        (statements, Map { inner: decoder, f: self.f })
+    }
+}
+
+impl<F: Fetch> Decoder for F {
+    type Output = F::Output;
+
+    fn decode<R: ResultSets>(
+        self,
+        result_sets: &mut R,
+    ) -> Result<Self::Output, R::Error> {
+        let mut rows = result_sets.next()?;
+
+        let mut index = 0;
+
+        F::fetch(iter::from_fn(|| {
+            let values = match rows.next()? {
+                Ok(values) => values,
+                Err(error) => return Some(Err(error)),
+            };
+
+            let row = Row::decode::<F::Row>(values)
+                .map_err(|error| FetchError::DecodeRow { index, error }.into());
+
+            index += 1;
+
+            Some(row)
+        }))
+    }
+}
+
+impl<D: Decoder, T, F: FnOnce(D::Output) -> T> Decoder for Map<D, F> {
+    type Output = T;
+
+    fn decode<R: ResultSets>(self, result_sets: &mut R) -> Result<T, R::Error> {
+        self.inner.decode(result_sets).map(self.f)
+    }
+}
+
+macro_rules! chain_type {
+    ($I:ty) => { $I };
+    ($I:ty, $($rest:ty),+) => { Chain<$I, chain_type!($($rest),+)> };
+}
+
+macro_rules! chain {
+    ($iter:expr) => { $iter };
+    ($iter:expr, $($rest:expr),+) => { $iter.chain(chain!($($rest),+)) };
+}
+
+macro_rules! impl_batch_for_tuple {
+    ($First:ident $(, $Rest:ident)+) => {
+        impl<'a, $First, $($Rest),+> Batch<'a> for ($First, $($Rest,)+)
+        where
+            $First: Batch<'a>,
+            $($Rest: Batch<'a, Schema = $First::Schema>,)+
+        {
+            type Output = ($First::Output, $($Rest::Output,)+);
+            type Schema = $First::Schema;
+            type Statements =
+                chain_type!($First::Statements, $($Rest::Statements),+);
+            type Decoder = ($First::Decoder, $($Rest::Decoder,)+);
+
+            fn split(self) -> (Self::Statements, Self::Decoder) {
+                #[expect(non_snake_case)]
+                let ($First, $($Rest,)+) = self;
+                #[expect(non_snake_case)]
+                let $First = $First.split();
+                $(
+                    #[expect(non_snake_case)]
+                    let $Rest = $Rest.split();
+                )+
+                (
+                    chain!($First.0, $($Rest.0),+),
+                    ($First.1, $($Rest.1,)+),
+                )
+            }
+        }
+
+        impl_decoder_for_tuple!($First, $($Rest),+);
+    };
+}
+
+macro_rules! impl_decoder_for_tuple {
+    ($($B:ident),+) => {
+        impl<$($B: Decoder),+> Decoder for ($($B,)+) {
+            type Output = ($($B::Output,)+);
+
+            fn decode<R: ResultSets>(
+                self,
+                result_sets: &mut R,
+            ) -> Result<Self::Output, R::Error> {
+                #[expect(non_snake_case)]
+                let ($($B,)+) = self;
+                Ok(($($B.decode(result_sets)?,)+))
+            }
+        }
+    };
+}
+
+impl_batch_for_tuple!(A, B);
+impl_batch_for_tuple!(A, B, C);
+impl_batch_for_tuple!(A, B, C, D);
+impl_batch_for_tuple!(A, B, C, D, E);
+impl_batch_for_tuple!(A, B, C, D, E, F);
+impl_batch_for_tuple!(A, B, C, D, E, F, G);
+impl_batch_for_tuple!(A, B, C, D, E, F, G, H);
+
+#[cfg(all(test, feature = "sqlite-in-memory"))]
+mod tests {
+    use super::*;
+    use crate::Schema;
+    use crate::sqlite::{InMemorySqlite, InMemorySqliteError, Sqlite};
+
+    const SCHEMA: &str = "
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL
+        );
+    ";
+
+    struct Users;
+
+    impl Schema for Users {
+        type Dialect = Sqlite;
+    }
+
+    #[test]
+    fn batch_returns_outputs_in_order() {
+        let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+        let insert = Statement::new(
+            &["INSERT INTO users (id, name) VALUES (1, 'john')"],
+            [],
+        )
+        .execute();
+
+        let select =
+            Statement::new(&["SELECT name FROM users"], []).one::<String>();
+
+        assert_eq!(
+            db.run_sync((insert, select)).unwrap(),
+            ((), "john".to_owned()),
+        );
+    }
+
+    #[test]
+    fn batch_rolls_back_on_error() {
+        let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+        let valid = Statement::new(
+            &["INSERT INTO users (id, name) VALUES (1, 'john')"],
+            [],
+        )
+        .execute();
+
+        let invalid = Statement::new(
+            &["INSERT INTO users (id, name) VALUES (2, NULL)"],
+            [],
+        )
+        .execute();
+
+        let error = db.run_sync((valid, invalid)).unwrap_err();
+
+        assert!(matches!(error, InMemorySqliteError::Sqlite(_)), "{error:?}");
+
+        let query =
+            Statement::new(&["SELECT id FROM users"], []).optional::<i64>();
+
+        assert_eq!(db.run_sync(query).unwrap(), None);
+    }
+
+    #[test]
+    fn map_transforms_the_output() {
+        let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+        let query = Statement::new(&["SELECT id FROM users"], [])
+            .optional::<i64>()
+            .map(|id| id.is_some());
+
+        assert!(!db.run_sync(query).unwrap());
+    }
+}

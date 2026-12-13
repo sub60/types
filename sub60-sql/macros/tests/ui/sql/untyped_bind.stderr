@@ -1,0 +1,5 @@
+error: can't infer the type of this bind. Write its type or its column after a colon, like `{id: i64}` or `{id: users.id}`
+  --> tests/ui/sql/untyped_bind.rs:15:50
+   |
+15 |     sql!(SELECT id FROM users WHERE name = lower({name})).all()
+   |                                                  ^^^^^^

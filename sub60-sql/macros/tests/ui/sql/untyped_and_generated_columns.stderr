@@ -1,0 +1,73 @@
+error[E0277]: this column has no SQL type
+  --> tests/ui/sql/untyped_and_generated_columns.rs:21:17
+   |
+21 |     sql!(SELECT payload FROM users).all()
+   |     ------------^^^^^^^------------
+   |     |           |
+   |     |           write the type to read it into after it, like `{: String}`
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `sub60_sql::typing::Readable` is not implemented for `sub60_sql::Any`
+note: required by a bound in `sub60_sql::typing::owned_of`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn owned_of<'a, C>(
+...
+   |     <C::Sql<'a> as ColumnSql>::Owned: Readable,
+   |                                       ^^^^^^^^ required by this bound in `owned_of`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Any as ColumnSql>::Owned == String`
+  --> tests/ui/sql/untyped_and_generated_columns.rs:21:5
+   |
+21 |     sql!(SELECT payload FROM users).all()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `String`, found `Any`
+   |
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the column `name_length` is read-only
+  --> tests/ui/sql/untyped_and_generated_columns.rs:25:27
+   |
+25 |     sql!(UPDATE users SET name_length = 1).execute()
+   |                           ^^^^^^^^^^^ statements can't write this column
+   |
+   = help: the trait `set_length::writable_name_length` is not implemented for `sub60_sql::typing::ReadOnly`
+note: required by a bound in `set_length::writable`
+  --> tests/ui/sql/untyped_and_generated_columns.rs:25:27
+   |
+25 |     sql!(UPDATE users SET name_length = 1).execute()
+   |                           ^^^^^^^^^^^ required by this bound in `writable`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the column `name_length` is read-only
+  --> tests/ui/sql/untyped_and_generated_columns.rs:29:39
+   |
+29 |     sql!(INSERT INTO users (id, name, name_length) VALUES (1, "john", 4))
+   |                                       ^^^^^^^^^^^ statements can't write this column
+   |
+   = help: the trait `insert_length::writable_name_length` is not implemented for `sub60_sql::typing::ReadOnly`
+note: required by a bound in `insert_length::writable`
+  --> tests/ui/sql/untyped_and_generated_columns.rs:29:39
+   |
+29 |     sql!(INSERT INTO users (id, name, name_length) VALUES (1, "john", 4))
+   |                                       ^^^^^^^^^^^ required by this bound in `writable`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `users` doesn't have 4 columns
+  --> tests/ui/sql/untyped_and_generated_columns.rs:34:36
+   |
+34 |     sql!(INSERT INTO users VALUES (1, "john", 4, NULL)).execute()
+   |                                    ^ the `INSERT` gives 4 values here
+   |
+help: the trait `HasColumns<4>` is not implemented for `users`
+      but trait `HasColumns<3>` is implemented for it
+  --> tests/ui/sql/untyped_and_generated_columns.rs:10:1
+   |
+10 | table!(users {
+   | ^^^^^^^^^^^^
+note: required by a bound in `sub60_sql::typing::with_columns`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn with_columns<T: HasColumns<N>, const N: usize>(
+   |                        ^^^^^^^^^^^^^ required by this bound in `with_columns`
+   = note: this error originates in the macro `sql` which comes from the expansion of the macro `table` (in Nightly builds, run with -Z macro-backtrace for more info)

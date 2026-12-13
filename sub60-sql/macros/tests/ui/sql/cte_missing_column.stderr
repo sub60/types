@@ -1,0 +1,5 @@
+error: this table has no column with this name
+  --> tests/ui/sql/cte_missing_column.rs:15:54
+   |
+15 |     sql!(WITH n AS (SELECT name FROM users) SELECT n.nmae FROM n).all()
+   |                                                      ^^^^

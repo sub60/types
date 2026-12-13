@@ -1,0 +1,99 @@
+error: this gives a different number of values than the `INSERT` lists columns
+  --> tests/ui/sql/insert_mismatch.rs:27:39
+   |
+27 |     sql!(INSERT INTO users (id, name) SELECT id FROM users).execute()
+   |                                       ^^^^^^
+
+error[E0277]: `users` doesn't have 2 columns
+  --> tests/ui/sql/insert_mismatch.rs:15:36
+   |
+15 |     sql!(INSERT INTO users VALUES (1, "john")).execute()
+   |                                    ^ the `INSERT` gives 2 values here
+   |
+help: the trait `HasColumns<2>` is not implemented for `users`
+      but trait `HasColumns<3>` is implemented for it
+  --> tests/ui/sql/insert_mismatch.rs:10:1
+   |
+10 | table!(users { id: i64, name: str, referrer: Option<i64> });
+   | ^^^^^^^^^^^^
+note: required by a bound in `sub60_sql::typing::with_columns`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn with_columns<T: HasColumns<N>, const N: usize>(
+   |                        ^^^^^^^^^^^^^ required by this bound in `with_columns`
+   = note: this error originates in the macro `sql` which comes from the expansion of the macro `table` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `users` doesn't have 4 columns
+  --> tests/ui/sql/insert_mismatch.rs:19:36
+   |
+19 |     sql!(INSERT INTO users VALUES (1, "john", NULL, 4)).execute()
+   |                                    ^ the `INSERT` gives 4 values here
+   |
+help: the trait `HasColumns<4>` is not implemented for `users`
+      but trait `HasColumns<3>` is implemented for it
+  --> tests/ui/sql/insert_mismatch.rs:10:1
+   |
+10 | table!(users { id: i64, name: str, referrer: Option<i64> });
+   | ^^^^^^^^^^^^
+note: required by a bound in `sub60_sql::typing::with_columns`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn with_columns<T: HasColumns<N>, const N: usize>(
+   |                        ^^^^^^^^^^^^^ required by this bound in `with_columns`
+   = note: this error originates in the macro `sql` which comes from the expansion of the macro `table` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `i64` and `str` have different SQL types
+  --> tests/ui/sql/insert_mismatch.rs:23:36
+   |
+23 |     sql!(INSERT INTO users VALUES ("john", 1, NULL)).execute()
+   |                                    ^^^^^^ this can't be compared with a `str`
+   |
+   = help: the trait `sub60_sql::typing::Comparable<str>` is not implemented for `i64`
+note: required by a bound in `sub60_sql::typing::compare`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn compare<L: Comparable<R> + ?Sized, R: ?Sized>(
+   |                   ^^^^^^^^^^^^^ required by this bound in `compare`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `str` and `i64` have different SQL types
+  --> tests/ui/sql/insert_mismatch.rs:23:44
+   |
+23 |     sql!(INSERT INTO users VALUES ("john", 1, NULL)).execute()
+   |                                            ^ this can't be compared with a `i64`
+   |
+   = help: the trait `sub60_sql::typing::Comparable<i64>` is not implemented for `str`
+note: required by a bound in `sub60_sql::typing::compare`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn compare<L: Comparable<R> + ?Sized, R: ?Sized>(
+   |                   ^^^^^^^^^^^^^ required by this bound in `compare`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `i64` and `str` have different SQL types
+  --> tests/ui/sql/insert_mismatch.rs:31:29
+   |
+31 |     sql!(INSERT INTO users (id, name) SELECT name, id FROM users).execute()
+   |                             ^^ this can't be compared with a `str`
+   |
+   = help: the trait `sub60_sql::typing::Comparable<str>` is not implemented for `i64`
+note: required by a bound in `sub60_sql::typing::compare`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn compare<L: Comparable<R> + ?Sized, R: ?Sized>(
+   |                   ^^^^^^^^^^^^^ required by this bound in `compare`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `str` and `i64` have different SQL types
+  --> tests/ui/sql/insert_mismatch.rs:31:33
+   |
+31 |     sql!(INSERT INTO users (id, name) SELECT name, id FROM users).execute()
+   |                                 ^^^^ this can't be compared with a `i64`
+   |
+   = help: the trait `sub60_sql::typing::Comparable<i64>` is not implemented for `str`
+note: required by a bound in `sub60_sql::typing::compare`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn compare<L: Comparable<R> + ?Sized, R: ?Sized>(
+   |                   ^^^^^^^^^^^^^ required by this bound in `compare`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

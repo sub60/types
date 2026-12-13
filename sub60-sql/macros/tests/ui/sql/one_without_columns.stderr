@@ -1,0 +1,19 @@
+error[E0277]: the statement returns no columns
+  --> tests/ui/sql/one_without_columns.rs:15:5
+   |
+15 |     sql!(DELETE FROM users).one()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ --- required by a bound introduced by this call
+   |     |
+   |     run it with `.execute()`
+   |
+   = help: the trait `sub60_sql::typing::Columns` is not implemented for `sub60_sql::typing::Nil`
+   = note: required for `sub60_sql::typing::Nil` to implement `sub60_sql::typing::ReadInto<_>`
+note: required by a bound in `Statement::<'a, S, C>::one`
+  --> $WORKSPACE/sub60-sql/src/query.rs
+   |
+   | impl<'a, S: Schema, C> Statement<'a, S, C> {
+...
+   |     pub fn one<R: FromRow>(self) -> Query<'a, S, One<R>>
+   |     where
+   |         C: ReadInto<R>,
+   |            ^^^^^^^^^^^ required by this bound in `Statement::<'a, S, C>::one`

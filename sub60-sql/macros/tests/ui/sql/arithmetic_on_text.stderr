@@ -1,0 +1,23 @@
+error[E0277]: `&str` and `i64` aren't both numbers
+  --> tests/ui/sql/arithmetic_on_text.rs:15:17
+   |
+15 |     sql!(SELECT name + 1 FROM users).all()
+   |                 ^^^^ arithmetic needs two numbers
+   |
+   = help: the trait `sub60_sql::typing::Arithmetic<i64>` is not implemented for `&str`
+help: the following other types implement trait `sub60_sql::typing::Arithmetic<T>`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | impl Arithmetic<Self> for i64 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `i64`
+...
+   | impl Arithmetic<i64> for f64 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `f64`
+note: required by a bound in `sub60_sql::typing::arithmetic_of`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn arithmetic_of<'a, L, R>(
+...
+   |         Arithmetic<<R::Sql<'a> as ColumnSql>::NonNull>,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `arithmetic_of`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

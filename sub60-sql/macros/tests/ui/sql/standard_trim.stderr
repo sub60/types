@@ -1,0 +1,5 @@
+error: SQLite writes this as `trim(x, characters)`
+  --> tests/ui/sql/standard_trim.rs:15:30
+   |
+15 |     sql!(SELECT trim(LEADING "j" FROM name) FROM users).all()
+   |                              ^^^

@@ -1,0 +1,5 @@
+error: qualify this column with its table because the query reads from several tables
+  --> tests/ui/sql/unqualified_column.rs:15:57
+   |
+15 |     sql!(SELECT u.id FROM users AS u JOIN users AS r ON referrer = u.id).all()
+   |                                                         ^^^^^^^^

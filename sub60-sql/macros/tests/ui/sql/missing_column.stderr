@@ -1,0 +1,38 @@
+error[E0277]: `users` has no column `nmae`
+  --> tests/ui/sql/missing_column.rs:15:37
+   |
+15 |     sql!(SELECT id FROM users WHERE nmae = "john" ORDER BY nmae).all()
+   |                                     ^^^^ this column isn't in the table
+   |
+help: the trait `ids::column_nmae` is not implemented for `users`
+  --> tests/ui/sql/missing_column.rs:10:1
+   |
+10 | table!(users { id: i64, name: str, referrer: Option<i64> });
+   | ^^^^^^^^^^^^
+   = note: this error originates in the macro `sql` which comes from the expansion of the macro `table` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `users` has no column `nmae`
+  --> tests/ui/sql/missing_column.rs:15:60
+   |
+15 |     sql!(SELECT id FROM users WHERE nmae = "john" ORDER BY nmae).all()
+   |                                                            ^^^^ this column isn't in the table
+   |
+help: the trait `ids::column_nmae` is not implemented for `users`
+  --> tests/ui/sql/missing_column.rs:10:1
+   |
+10 | table!(users { id: i64, name: str, referrer: Option<i64> });
+   | ^^^^^^^^^^^^
+   = note: this error originates in the macro `sql` which comes from the expansion of the macro `table` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `users` has no column `nmae`
+  --> tests/ui/sql/missing_column.rs:19:37
+   |
+19 |     sql!(SELECT id FROM users WHERE nmae = "jack").all()
+   |                                     ^^^^ this column isn't in the table
+   |
+help: the trait `names::column_nmae` is not implemented for `users`
+  --> tests/ui/sql/missing_column.rs:10:1
+   |
+10 | table!(users { id: i64, name: str, referrer: Option<i64> });
+   | ^^^^^^^^^^^^
+   = note: this error originates in the macro `sql` which comes from the expansion of the macro `table` (in Nightly builds, run with -Z macro-backtrace for more info)

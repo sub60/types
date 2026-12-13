@@ -1,0 +1,5 @@
+error: expected a single statement
+  --> tests/ui/sql/two_statements.rs:15:41
+   |
+15 |     sql!(DELETE FROM users; DELETE FROM users).execute()
+   |                                         ^^^^^

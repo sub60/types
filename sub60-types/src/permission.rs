@@ -1,0 +1,427 @@
+use core::fmt;
+use core::marker::PhantomData;
+use core::str::FromStr;
+
+use crate::{AnyResourceId, Resource, ResourceId, ResourceKind};
+
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(try_from = "PermissionRepr")]
+pub struct Permission {
+    action: Action,
+    resource: ResourceKind,
+    within: AnyResourceId,
+}
+
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(try_from = "PermissionPatternRepr", into = "PermissionPatternRepr")]
+pub struct PermissionPattern {
+    action: Option<Action>,
+    resource: Option<ResourceKind>,
+    within: Option<AnyResourceId>,
+}
+
+pub struct PermissionPatternBuilder<R = Unset, W = Unset> {
+    action: Option<Action>,
+    within: Option<AnyResourceId>,
+    kinds: PhantomData<(R, W)>,
+}
+
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    schemars::JsonSchema,
+    serde_with::SerializeDisplay,
+    serde_with::DeserializeFromStr,
+)]
+#[schemars(rename_all = "snake_case")]
+pub enum Action {
+    Create,
+    Read,
+    /// Lets a request find the resource by enumerating or searching, without
+    /// knowing its ID.
+    List,
+    Update,
+    Delete,
+}
+
+/// A slot of a [`PermissionPatternBuilder`] that hasn't been set.
+#[derive(Debug, Copy, Clone)]
+pub struct Unset;
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "Permission")]
+struct PermissionRepr {
+    action: Action,
+    resource: ResourceKind,
+    within: AnyResourceId,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum PermissionPatternRepr {
+    All,
+    #[serde(untagged)]
+    Narrowed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<Action>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource: Option<ResourceKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within: Option<AnyResourceId>,
+    },
+}
+
+/// The error returned when parsing text that isn't an [`Action`]'s name.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, derive_more::Display)]
+#[display("unknown action")]
+pub struct ActionFromStrError;
+
+/// The error returned when a permission or a pattern names a kind of resource
+/// that can't be within the resource it's limited to.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, derive_more::Display)]
+#[display("a {resource} can't be within a {within}")]
+pub struct ResourceNotWithinError {
+    pub resource: ResourceKind,
+    pub within: ResourceKind,
+}
+
+/// [`Unset`] or a [`Resource`].
+pub trait BuilderResourceSlot {
+    const KIND: Option<ResourceKind>;
+}
+
+impl Permission {
+    pub const fn action(self) -> Action {
+        self.action
+    }
+
+    /// Returns the permission to do `action` on `within`'s descendants of type
+    /// `R`.
+    ///
+    /// Note that this won't compile if `within`'s kind can't be an ancestor of
+    /// [`R::KIND`](Resource::KIND).
+    pub fn new<R: Resource>(
+        action: Action,
+        within: ResourceId<impl Resource>,
+    ) -> Self {
+        fn check<R: Resource, W: Resource>(
+            within: ResourceId<W>,
+        ) -> AnyResourceId {
+            const {
+                assert!(
+                    W::KIND.is_ancestor_of(R::KIND),
+                    "the resource can't be within a resource of that kind",
+                );
+            }
+            within.into()
+        }
+
+        Self { action, resource: R::KIND, within: check::<R, _>(within) }
+    }
+
+    pub const fn resource(self) -> ResourceKind {
+        self.resource
+    }
+
+    pub fn try_new(
+        action: Action,
+        resource: ResourceKind,
+        within: AnyResourceId,
+    ) -> Result<Self, ResourceNotWithinError> {
+        if within.kind().is_ancestor_of(resource) {
+            Ok(Self { action, resource, within })
+        } else {
+            Err(ResourceNotWithinError { resource, within: within.kind() })
+        }
+    }
+
+    /// Returns the resource whose subtree the permission is limited to.
+    pub const fn within(self) -> AnyResourceId {
+        self.within
+    }
+}
+
+impl PermissionPattern {
+    /// Every action on every resource.
+    pub const ALL: Self = Self { action: None, resource: None, within: None };
+
+    /// Returns the action, or `None` for any.
+    pub const fn action(self) -> Option<Action> {
+        self.action
+    }
+
+    /// Returns a builder for a pattern that starts out as [`ALL`](Self::ALL).
+    pub const fn builder() -> PermissionPatternBuilder {
+        PermissionPatternBuilder {
+            action: None,
+            within: None,
+            kinds: PhantomData,
+        }
+    }
+
+    /// Returns the resource, or `None` for any.
+    pub const fn resource(self) -> Option<ResourceKind> {
+        self.resource
+    }
+
+    pub fn try_new(
+        action: Option<Action>,
+        resource: Option<ResourceKind>,
+        within: Option<AnyResourceId>,
+    ) -> Result<Self, ResourceNotWithinError> {
+        if let (Some(resource), Some(within)) = (resource, within)
+            && !within.kind().is_ancestor_of(resource)
+        {
+            return Err(ResourceNotWithinError {
+                resource,
+                within: within.kind(),
+            });
+        }
+
+        Ok(Self { action, resource, within })
+    }
+
+    /// Returns the resource whose subtree the pattern is limited to, or `None`
+    /// for any.
+    pub const fn within(self) -> Option<AnyResourceId> {
+        self.within
+    }
+}
+
+impl<R, W> PermissionPatternBuilder<R, W> {
+    #[must_use]
+    pub fn action(self, action: Action) -> Self {
+        Self { action: Some(action), ..self }
+    }
+}
+
+impl<W> PermissionPatternBuilder<Unset, W> {
+    pub fn resource<R: Resource>(self) -> PermissionPatternBuilder<R, W> {
+        PermissionPatternBuilder {
+            action: self.action,
+            within: self.within,
+            kinds: PhantomData,
+        }
+    }
+}
+
+impl<R> PermissionPatternBuilder<R, Unset> {
+    pub fn within<W: Resource>(
+        self,
+        within: ResourceId<W>,
+    ) -> PermissionPatternBuilder<R, W> {
+        PermissionPatternBuilder {
+            action: self.action,
+            within: Some(within.into()),
+            kinds: PhantomData,
+        }
+    }
+}
+
+impl<R: BuilderResourceSlot, W: BuilderResourceSlot>
+    PermissionPatternBuilder<R, W>
+{
+    /// Returns the pattern.
+    ///
+    /// Note that this won't compile if a resource of type `W` can't be an
+    /// ancestor of one of type `R`.
+    pub fn build(self) -> PermissionPattern {
+        const {
+            if let (Some(resource), Some(within)) = (R::KIND, W::KIND) {
+                assert!(
+                    within.is_ancestor_of(resource),
+                    "the resource can't be within a resource of that kind",
+                );
+            }
+        }
+
+        PermissionPattern {
+            action: self.action,
+            resource: R::KIND,
+            within: self.within,
+        }
+    }
+}
+
+impl Action {
+    const ALL: [Self; 5] =
+        [Self::Create, Self::Read, Self::List, Self::Update, Self::Delete];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Read => "read",
+            Self::List => "list",
+            Self::Update => "update",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<Permission> for PermissionPattern {
+    fn from(permission: Permission) -> Self {
+        let Permission { action, resource, within } = permission;
+
+        Self {
+            action: Some(action),
+            resource: Some(resource),
+            within: Some(within),
+        }
+    }
+}
+
+impl From<PermissionPattern> for PermissionPatternRepr {
+    fn from(pattern: PermissionPattern) -> Self {
+        if pattern == PermissionPattern::ALL {
+            return Self::All;
+        }
+
+        let PermissionPattern { action, resource, within } = pattern;
+        Self::Narrowed { action, resource, within }
+    }
+}
+
+impl TryFrom<PermissionRepr> for Permission {
+    type Error = ResourceNotWithinError;
+
+    fn try_from(repr: PermissionRepr) -> Result<Self, Self::Error> {
+        let PermissionRepr { action, resource, within } = repr;
+        Self::try_new(action, resource, within)
+    }
+}
+
+impl TryFrom<PermissionPatternRepr> for PermissionPattern {
+    type Error = ResourceNotWithinError;
+
+    fn try_from(repr: PermissionPatternRepr) -> Result<Self, Self::Error> {
+        match repr {
+            PermissionPatternRepr::Narrowed { action, resource, within } => {
+                Self::try_new(action, resource, within)
+            },
+            PermissionPatternRepr::All => Ok(Self::ALL),
+        }
+    }
+}
+
+impl FromStr for Action {
+    type Err = ActionFromStrError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|action| action.as_str() == name)
+            .ok_or(ActionFromStrError)
+    }
+}
+
+impl<R: Resource> BuilderResourceSlot for R {
+    const KIND: Option<ResourceKind> = Some(<R as Resource>::KIND);
+}
+
+impl BuilderResourceSlot for Unset {
+    const KIND: Option<ResourceKind> = None;
+}
+
+impl core::error::Error for ActionFromStrError {}
+
+impl core::error::Error for ResourceNotWithinError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AccountId, InvoiceId};
+
+    #[test]
+    fn permission_within_a_resource_that_cant_hold_it_is_refused() {
+        let account_id = AnyResourceId::from(AccountId::new([0; _]));
+
+        assert!(
+            Permission::try_new(
+                Action::List,
+                ResourceKind::Invoice,
+                account_id
+            )
+            .is_ok()
+        );
+
+        assert_eq!(
+            Permission::try_new(Action::Read, ResourceKind::User, account_id),
+            Err(ResourceNotWithinError {
+                resource: ResourceKind::User,
+                within: ResourceKind::Account,
+            })
+        );
+
+        let json = serde_json::json!({
+            "action": "read",
+            "resource": "account",
+            "within": InvoiceId::new([0; _]),
+        });
+        assert!(serde_json::from_value::<Permission>(json.clone()).is_err());
+        assert!(serde_json::from_value::<PermissionPattern>(json).is_err());
+
+        let json = serde_json::json!({
+            "resource": "invoice",
+            "within": account_id,
+        });
+        assert!(serde_json::from_value::<PermissionPattern>(json).is_ok());
+    }
+
+    #[test]
+    fn permission_pattern_all_serde_round_trip() {
+        assert_eq!(
+            serde_json::to_value(PermissionPattern::ALL).unwrap(),
+            "all"
+        );
+
+        for json in [serde_json::json!("all"), serde_json::json!({})] {
+            assert_eq!(
+                serde_json::from_value::<PermissionPattern>(json).unwrap(),
+                PermissionPattern::ALL,
+            );
+        }
+    }
+
+    #[test]
+    fn action_names_round_trip() {
+        for action in Action::ALL {
+            let name = action.as_str();
+            assert_eq!(name.parse(), Ok(action));
+            assert_eq!(serde_json::to_value(action).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<Action>(name.into()).unwrap(),
+                action
+            );
+        }
+    }
+}

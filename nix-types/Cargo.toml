@@ -1,0 +1,23 @@
+[package]
+name = "nix-types"
+version.workspace = true
+edition.workspace = true
+
+[features]
+schemars = ["dep:schemars"]
+
+[dependencies]
+base64 = { workspace = true }
+cauchy = { workspace = true }
+derive_more = { workspace = true, features = ["display"] }
+ed25519-dalek = { workspace = true }
+memchr = { workspace = true }
+rand_core = { workspace = true }
+serde_with = { workspace = true }
+smallvec = { workspace = true }
+smol_str = { workspace = true, features = ["serde"] }
+
+schemars = { workspace = true, optional = true }
+
+[lints]
+workspace = true

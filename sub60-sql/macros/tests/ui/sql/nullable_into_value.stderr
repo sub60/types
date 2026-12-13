@@ -1,0 +1,24 @@
+error[E0271]: type mismatch resolving `<Option<i64> as ColumnSql>::Owned == i64`
+  --> tests/ui/sql/nullable_into_value.rs:15:5
+   |
+15 |     sql!(SELECT referrer FROM users).all()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `i64`, found `Option<i64>`
+   |
+   = note: expected type `i64`
+              found enum `Option<i64>`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/ui/sql/nullable_into_value.rs:19:5
+   |
+18 |   fn referrer_ids() -> Query<'static, Users, All<i64>> {
+   |                        ------------------------------- expected `Query<'static, Users, All<i64>>` because of return type
+19 | /     sql!(
+20 | |         SELECT r.id
+21 | |         FROM users AS u LEFT JOIN users AS r ON r.id = u.referrer
+22 | |     )
+23 | |     .all()
+   | |__________^ expected `Query<'_, Users, All<i64>>`, found `Query<'_, _, All<Option<_>>>`
+   |
+   = note: expected struct `Query<'static, Users, All<i64>>`
+              found struct `Query<'_, _, All<Option<_>>>`

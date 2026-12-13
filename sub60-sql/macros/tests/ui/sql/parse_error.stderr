@@ -1,0 +1,5 @@
+error: Expected: end of statement, found: users
+  --> tests/ui/sql/parse_error.rs:15:25
+   |
+15 |     sql!(SELECT id FORM users).all()
+   |                         ^^^^^

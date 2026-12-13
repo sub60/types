@@ -1,0 +1,742 @@
+use sub60_sql::sqlite::{InMemorySqlite, Sqlite, generate_tables};
+use sub60_sql::{
+    Decode,
+    DecodeError,
+    Encode,
+    JsonArray,
+    One,
+    Query,
+    Schema,
+    sql,
+};
+
+const SCHEMA: &str = include_str!("schemas/users.sql");
+
+pub struct Users;
+
+include!("schemas/users.rs");
+
+#[derive(Debug, PartialEq)]
+struct UserName(String);
+
+impl Schema for Users {
+    type Dialect = Sqlite;
+}
+
+impl Decode for UserName {
+    type Sql<'r> = &'r str;
+
+    fn decode(sql: &str) -> Result<Self, DecodeError> {
+        Ok(Self(sql.to_owned()))
+    }
+}
+
+impl Encode for UserName {
+    type Sql<'a> = &'a str;
+
+    fn encode(&self) -> &str {
+        &self.0
+    }
+}
+
+#[test]
+fn sql_runs_on_sqlite() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name)
+        VALUES (1, "john"), (2, "jack's"), (3, "jill")
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(SELECT name FROM users ORDER BY id).all();
+
+    assert_eq!(db.run_sync(query).unwrap(), ["john", "jack's", "jill"]);
+}
+
+#[test]
+fn hole_binds_an_expression() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let user = (1i64, String::from("john"));
+
+    let insert = sql!(INSERT INTO users (id, name) VALUES ({user.0}, {user.1}))
+        .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(SELECT name FROM users WHERE id = {user.0}).one();
+
+    assert_eq!(db.run_sync(query).unwrap(), "john");
+}
+
+#[test]
+fn list_hole_binds_every_item() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name)
+        VALUES (1, "john"), (2, "jack"), (3, "jill")
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let names = ["john", "jill"];
+
+    let query =
+        sql!(SELECT id FROM users WHERE name IN ({..names}) ORDER BY id).all();
+
+    assert_eq!(db.run_sync(query).unwrap(), [1, 3]);
+}
+
+#[test]
+fn list_hole_binds_owned_items() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name)
+        VALUES (1, "john"), (2, "jack"), (3, "jill")
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(
+        SELECT name FROM users WHERE id IN ({..[1i64, 2].map(|id| id + 1)})
+        ORDER BY id
+    )
+    .all();
+
+    assert_eq!(db.run_sync(query).unwrap(), ["jack", "jill"]);
+}
+
+#[test]
+fn annotated_bind_checks_the_column() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let id = 1_i64;
+    let name = UserName(String::from("john"));
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES ({id: i64}, {name: str}))
+            .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(SELECT id FROM users WHERE name = {"john": str}).one();
+
+    assert_eq!(db.run_sync(query).unwrap(), 1);
+}
+
+#[test]
+fn annotated_list_bind_checks_every_item() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name)
+        VALUES (1, "john"), (2, "jack"), (3, "jill")
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let names =
+        [UserName(String::from("john")), UserName(String::from("jill"))];
+
+    let query =
+        sql!(SELECT id FROM users WHERE name IN ({..&names: str}) ORDER BY id)
+            .all();
+
+    assert_eq!(db.run_sync(query).unwrap(), [1, 3]);
+}
+
+#[test]
+fn sql_value_types_check_their_values() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let key = [0xab_u8; 16];
+
+    let query = sql!(SELECT {true: bool}, {key: [u8; 16]}).one();
+
+    assert_eq!(db.run_sync(query).unwrap(), (true, key));
+}
+
+#[test]
+fn column_annotations_check_the_schema() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let id = 1_i64;
+    let name = UserName(String::from("john"));
+
+    let insert = sql!(
+        INSERT INTO users (id, name) VALUES ({id: users.id}, {name: users.name})
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let names = [name];
+
+    let query = sql!(
+        SELECT id FROM users WHERE name IN ({..&names: users.name})
+    )
+    .one();
+
+    assert_eq!(db.run_sync(query).unwrap(), 1);
+}
+
+#[test]
+fn query_function_binds_a_borrowed_argument() {
+    fn user_id(name: &str) -> Query<'_, Users, One<i64>> {
+        sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john")).execute();
+
+    db.run_sync(insert).unwrap();
+
+    assert_eq!(db.run_sync(user_id("john")).unwrap(), 1);
+}
+
+#[test]
+fn nullable_column_takes_values_and_options() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let referrer = 1_i64;
+    let no_referrer: Option<i64> = None;
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", {no_referrer}), (2, "jack", {referrer})
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(SELECT referrer FROM users ORDER BY id).all();
+
+    assert_eq!(db.run_sync(query).unwrap(), [None, Some(1)]);
+}
+
+#[test]
+fn output_annotation_types_an_expression() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john"), (2, "jack"))
+            .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(
+        SELECT CAST(id AS NUMERIC) AS score {: i64} FROM users ORDER BY id
+    )
+    .all();
+
+    assert_eq!(db.run_sync(query).unwrap(), [1, 2]);
+}
+
+#[test]
+fn arithmetic_has_types() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", NULL), (2, "jack", 1)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(
+        SELECT id * 10, id / 2, -id, name || "!", referrer + 1
+        FROM users
+        WHERE id = {1_i64} + 1
+    )
+    .one();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        (20, Some(1), -2, String::from("jack!"), Some(2))
+    );
+}
+
+#[test]
+fn output_annotation_reads_a_column_into_its_type() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john")).execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(SELECT id, name {: UserName} FROM users).one();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        (1, UserName(String::from("john")))
+    );
+}
+
+#[test]
+fn casts_and_conditions_have_types() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", NULL), (2, "jack", 1)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(
+        SELECT
+            CAST(id AS TEXT),
+            referrer IS NULL,
+            referrer = 1,
+            EXISTS (SELECT 1 FROM users AS r WHERE r.referrer = u.id)
+        FROM users AS u
+        ORDER BY u.id
+    )
+    .all();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        [
+            (String::from("1"), true, None, true),
+            (String::from("2"), false, Some(true), false),
+        ]
+    );
+}
+
+#[test]
+fn cte_and_subquery_columns_have_types() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", NULL), (2, "jack", 1), (3, "jill", 2)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let cte = sql!(
+        WITH named AS (SELECT id, name AS label FROM users)
+        SELECT n.label FROM named AS n WHERE n.id = {2_i64}
+    )
+    .one();
+
+    assert_eq!(db.run_sync(cte).unwrap(), "jack");
+
+    let subquery =
+        sql!(SELECT t.n FROM (SELECT count(*) AS n FROM users) AS t).one();
+
+    assert_eq!(db.run_sync(subquery).unwrap(), 3);
+
+    let recursive = sql!(
+        WITH RECURSIVE chain (id, referrer) AS (
+            SELECT id, referrer FROM users WHERE id = {3_i64}
+            UNION ALL
+            SELECT u.id, u.referrer
+            FROM chain AS c
+            CROSS JOIN users AS u ON u.id = c.referrer
+        )
+        SELECT c.id FROM chain AS c ORDER BY c.id
+    )
+    .all();
+
+    assert_eq!(db.run_sync(recursive).unwrap(), [1, 2, 3]);
+}
+
+#[test]
+fn dialect_types_function_calls() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "John", NULL), (2, "Jack", 1)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let aggregates =
+        sql!(SELECT count(*), max(referrer), sum(id) FROM users).one();
+
+    assert_eq!(db.run_sync(aggregates).unwrap(), (2, Some(1), Some(3)));
+
+    let scalars = sql!(
+        SELECT
+            LOWER(name), coalesce(referrer, 0), hex(id), unhex("ab"),
+            substr(name, 2), trim(name)
+        FROM users
+        ORDER BY id
+    )
+    .all();
+
+    assert_eq!(
+        db.run_sync(scalars).unwrap(),
+        [
+            (
+                String::from("john"),
+                0,
+                String::from("31"),
+                Some(vec![0xab]),
+                String::from("ohn"),
+                String::from("John"),
+            ),
+            (
+                String::from("jack"),
+                1,
+                String::from("32"),
+                Some(vec![0xab]),
+                String::from("ack"),
+                String::from("Jack"),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn dialect_types_variadic_and_conditional_calls() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", NULL), (2, "jack", 1)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(
+        SELECT
+            coalesce(referrer, referrer, id),
+            iif(id = 1, "first", id = 2, "second", "other"),
+            max(id, 5, 3),
+            typeof(name),
+            printf("%s-%d", name, id),
+            json_object("id", id),
+            date("2026-12-13", "+1 day")
+        FROM users
+        ORDER BY id
+    )
+    .all();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        [
+            (
+                1,
+                String::from("first"),
+                5,
+                String::from("text"),
+                String::from("john-1"),
+                String::from(r#"{"id":1}"#),
+                Some(String::from("2026-12-14")),
+            ),
+            (
+                1,
+                String::from("second"),
+                5,
+                String::from("text"),
+                String::from("jack-2"),
+                String::from(r#"{"id":2}"#),
+                Some(String::from("2026-12-14")),
+            ),
+        ]
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines)]
+fn case_subqueries_and_json_have_types() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", NULL), (2, "jack", 1)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(
+        SELECT
+            CASE WHEN u.id = 1 THEN "first" ELSE "other" END,
+            CASE u.id WHEN 2 THEN u.name END,
+            (SELECT r.name FROM users AS r WHERE r.id = u.referrer),
+            u.id BETWEEN 1 AND 1,
+            u.referrer IN (1, 2),
+            json_object("id", u.id) -> "$.id"
+        FROM users AS u
+        ORDER BY u.id
+    )
+    .all();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        [
+            (
+                String::from("first"),
+                None,
+                None,
+                true,
+                None,
+                Some(String::from("1")),
+            ),
+            (
+                String::from("other"),
+                Some(String::from("jack")),
+                Some(String::from("john")),
+                false,
+                Some(true),
+                Some(String::from("2")),
+            ),
+        ]
+    );
+
+    let extracted = sql!(
+        SELECT
+            json_extract(json_object("id", id), "$.id") {: i64},
+            json_object("id", id) ->> "$.id" {: i64}
+        FROM users
+        WHERE id = 2
+    )
+    .one();
+
+    assert_eq!(db.run_sync(extracted).unwrap(), (2, 2));
+
+    let ids = [1_i64, 2];
+
+    let entries = sql!(
+        SELECT j.type, j.parent, j.fullkey
+        FROM json_each({JsonArray(ids.iter()): str}) AS j
+        ORDER BY j.fullkey
+    )
+    .all();
+
+    assert_eq!(
+        db.run_sync(entries).unwrap(),
+        [
+            (String::from("integer"), None, String::from("$[0]")),
+            (String::from("integer"), None, String::from("$[1]")),
+        ]
+    );
+}
+
+#[test]
+fn inserts_and_updates_have_types() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let name = "john";
+
+    let insert = sql!(INSERT INTO users VALUES (1, {name}, NULL)).execute();
+
+    db.run_sync(insert).unwrap();
+
+    let copy = sql!(
+        INSERT INTO events (id, type)
+        SELECT id, name || "!" FROM users
+    )
+    .execute();
+
+    db.run_sync(copy).unwrap();
+
+    let update = sql!(
+        UPDATE users SET name = e.type
+        FROM events AS e
+        WHERE e.id = users.id
+    )
+    .execute();
+
+    db.run_sync(update).unwrap();
+
+    let query = sql!(
+        SELECT u.name, e.type, e.note
+        FROM users AS u JOIN events AS e ON e.id = u.id
+    )
+    .one();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        (String::from("john!"), String::from("john!"), None)
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines)]
+fn outer_joins_make_columns_nullable() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", NULL), (2, "jack", 1)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let left = sql!(
+        SELECT u.name, r.name
+        FROM users AS u LEFT JOIN users AS r ON r.id = u.referrer
+        ORDER BY u.id
+    )
+    .all();
+
+    let right = sql!(
+        SELECT u.name, r.name
+        FROM users AS r RIGHT JOIN users AS u ON r.id = u.referrer
+        ORDER BY u.id
+    )
+    .all();
+
+    let expected = [
+        (String::from("john"), None),
+        (String::from("jack"), Some(String::from("john"))),
+    ];
+
+    assert_eq!(db.run_sync(left).unwrap(), expected);
+
+    assert_eq!(db.run_sync(right).unwrap(), expected);
+
+    let insert = sql!(INSERT INTO events (id, type) VALUES (1, "signup"));
+
+    db.run_sync(insert.execute()).unwrap();
+
+    let nested_left = sql!(
+        SELECT u.name, r.name, e.type
+        FROM users AS u
+        LEFT JOIN (users AS r JOIN events AS e ON e.id = r.id)
+            ON r.id = u.referrer
+        ORDER BY u.id
+    )
+    .all();
+
+    assert_eq!(
+        db.run_sync(nested_left).unwrap(),
+        [
+            (String::from("john"), None, None),
+            (
+                String::from("jack"),
+                Some(String::from("john")),
+                Some(String::from("signup")),
+            ),
+        ]
+    );
+
+    let nested_right = sql!(
+        SELECT u.name, r.name, e.type
+        FROM users AS u
+        JOIN (users AS r RIGHT JOIN events AS e ON e.id = r.id)
+            ON e.id = u.id
+    )
+    .one();
+
+    assert_eq!(
+        db.run_sync(nested_right).unwrap(),
+        (
+            String::from("john"),
+            Some(String::from("john")),
+            String::from("signup"),
+        )
+    );
+}
+
+#[test]
+fn named_only_read_only_and_untyped_columns() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(INSERT INTO users VALUES (1, "john", NULL)).execute();
+
+    db.run_sync(insert).unwrap();
+
+    let index = sql!(
+        INSERT INTO users_fts (rowid, name) SELECT id, name FROM users
+    )
+    .execute();
+
+    db.run_sync(index).unwrap();
+
+    let query = "john";
+
+    let matches = sql!(
+        SELECT u.name, u.name_length
+        FROM users AS u
+        WHERE u.rowid IN (
+            SELECT rowid FROM users_fts WHERE users_fts MATCH {query}
+        )
+    )
+    .one();
+
+    assert_eq!(db.run_sync(matches).unwrap(), (String::from("john"), 4));
+
+    let names = sql!(
+        SELECT name {: String} FROM users_fts WHERE users_fts MATCH "john"
+    )
+    .one();
+
+    assert_eq!(db.run_sync(names).unwrap(), "john");
+
+    let view = sql!(SELECT id, name FROM names).one();
+
+    assert_eq!(db.run_sync(view).unwrap(), (1, String::from("john")));
+
+    let referrals = sql!(SELECT name, referrer, next_id FROM referrals).one();
+
+    assert_eq!(
+        db.run_sync(referrals).unwrap(),
+        (String::from("john"), None, 2)
+    );
+}
+
+#[test]
+fn json_array_binds_as_text() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name)
+        VALUES (1, "john"), (2, "jack"), (3, "jill")
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let ids = [1_i64, 3];
+
+    let query = sql!(
+        SELECT name FROM users
+        WHERE id IN (SELECT value FROM json_each({JsonArray(ids.iter()): str}))
+        ORDER BY id
+    )
+    .all();
+
+    assert_eq!(db.run_sync(query).unwrap(), ["john", "jill"]);
+}
+
+#[test]
+fn tables_are_up_to_date() {
+    let tables = generate_tables::<Users>(SCHEMA).unwrap();
+    assert!(
+        include_str!("schemas/users.rs").ends_with(&tables),
+        concat!(
+            "the generated schema file at ",
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/schemas/users.rs is out of date",
+        ),
+    );
+}
+
+#[test]
+fn ui() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/ui/sql/*.rs");
+}

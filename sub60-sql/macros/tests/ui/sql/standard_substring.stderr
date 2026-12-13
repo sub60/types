@@ -1,0 +1,5 @@
+error: SQLite writes this as `substr(x, start, length)`
+  --> tests/ui/sql/standard_substring.rs:15:27
+   |
+15 |     sql!(SELECT substring(name FROM 2 FOR 3) FROM users).all()
+   |                           ^^^^

@@ -1,0 +1,20 @@
+[package]
+name = "sub60-sql-macros"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+sqlparser = { workspace = true }
+syn = { workspace = true, features = ["full"] }
+
+[dev-dependencies]
+sub60-sql = { workspace = true, features = ["sqlite-in-memory", "sqlite-schema"] }
+trybuild = { workspace = true }
+
+[lints]
+workspace = true

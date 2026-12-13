@@ -1,0 +1,17 @@
+error[E0277]: `sub60_sql::sqlite::Sqlite` has no function `lenght` that takes these arguments
+  --> tests/ui/sql/missing_function.rs:15:17
+   |
+15 |     sql!(SELECT lenght(name) FROM users).all()
+   |                 ^^^^^^ this function isn't in the dialect
+   |
+   = help: the trait `function_lenght<sub60_sql::typing::Cons<str, sub60_sql::typing::Nil>>` is not implemented for `sub60_sql::sqlite::Sqlite`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `sub60_sql::sqlite::Sqlite` has no function `lower` that takes these arguments
+  --> tests/ui/sql/missing_function.rs:19:17
+   |
+19 |     sql!(SELECT lower(name, id) FROM users).all()
+   |                 ^^^^^ this function isn't in the dialect
+   |
+   = help: the trait `function_lower<sub60_sql::typing::Cons<str, sub60_sql::typing::Cons<i64, sub60_sql::typing::Nil>>>` is not implemented for `sub60_sql::sqlite::Sqlite`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

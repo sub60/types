@@ -1,0 +1,5 @@
+error: can't infer the type of this column. Write its type after it, like `{: i64}`
+  --> tests/ui/sql/untyped_column.rs:15:22
+   |
+15 |     sql!(SELECT CAST(id AS NUMERIC) FROM users).all()
+   |                      ^^

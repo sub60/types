@@ -1,0 +1,5 @@
+error: an output annotation goes right after a column of the `SELECT` or `RETURNING` list
+  --> tests/ui/sql/misplaced_annotation.rs:15:44
+   |
+15 |     sql!(SELECT id FROM users WHERE id > 1 {: i64}).all()
+   |                                            ^^^^^^^

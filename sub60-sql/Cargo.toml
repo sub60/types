@@ -1,0 +1,18 @@
+[package]
+name = "sub60-sql"
+version.workspace = true
+edition.workspace = true
+
+[features]
+d1 = ["dep:worker"]
+sqlite-in-memory = ["dep:rusqlite"]
+sqlite-schema = ["dep:rusqlite"]
+
+[dependencies]
+sub60-sql-macros = { workspace = true }
+
+rusqlite = { workspace = true, optional = true }
+worker = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+error[E0277]: a value encoded as `&str` can't be bound where `i64` is expected
+  --> tests/ui/sql/mismatched_bind.rs:15:42
+   |
+15 |     sql!(SELECT id FROM users WHERE id = {name}).all()
+   |                                          ^^^^^^ expected a value encoded as `i64`
+   |
+   = help: the trait `sub60_sql::typing::Fits<i64>` is not implemented for `&str`
+note: required by a bound in `sub60_sql::typing::CheckType::check_type`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub trait CheckType {
+   |     fn check_type<'a, T>(&'a self, _: PhantomData<T>) -> &'a Self
+...
+   |         Self: Encode<Sql<'a>: Fits<T::Sql<'a>>>,
+   |                               ^^^^^^^^^^^^^^^^ required by this bound in `CheckType::check_type`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
