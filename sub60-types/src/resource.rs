@@ -95,7 +95,8 @@ pub struct ResourceIdFromStrError;
 pub struct ResourceIdKindMismatchError;
 
 impl ResourceKind {
-    const ALL: [Self; 15] = [
+    /// Every kind of resource.
+    pub const ALL: [Self; 15] = [
         Self::Access,
         Self::Account,
         Self::Anyone,
