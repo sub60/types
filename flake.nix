@@ -55,9 +55,6 @@
             "${./rustfmt.toml}"
           ];
 
-          # These aren't in any crate's module tree, so `cargo fmt` doesn't
-          # format them either: trybuild compiles the UI tests on its own, and
-          # the generated schemas are pulled in with `include!`.
           settings.formatter.rustfmt.excludes = [
             "sub60-sql/macros/tests/ui/**"
             "sub60-sql/macros/tests/schemas/*.rs"

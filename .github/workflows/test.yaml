@@ -27,6 +27,8 @@ jobs:
         run: |
           tests=$(nix build --accept-flake-config --no-link --print-out-paths .#tests)
           echo "TESTS=$tests" >> "$GITHUB_ENV"
+      # The UI tests are not run in CI because trybuild compiles them with
+      # Cargo, and that would rebuild every dependency outside of Nix.
       - name: Run the tests
         run: >-
           nix run --accept-flake-config --inputs-from . nixpkgs#cargo-nextest --
@@ -34,6 +36,4 @@ jobs:
           --binaries-metadata "$TESTS/nextest/binaries-metadata.json"
           --cargo-metadata "$TESTS/nextest/cargo-metadata.json"
           --workspace-remap .
-          # The UI tests are not run in CI because trybuild compiles them with
-          # Cargo, and that would rebuild every dependency outside of Nix.
           --filterset 'not (package(sub60-sql-macros) & test(=ui))'
