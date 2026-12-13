@@ -41,13 +41,13 @@ const SCHEMA: &str = "
 fn values_roundtrip() {
     let db = InMemorySqlite::new::<Main>(SCHEMA);
 
-    let store_hash = StoreHash::new([1; 20]);
+    let store_hash = StoreHash::new([1; _]);
     let name = "hello-2.12".parse::<StoreName>().unwrap();
     let basename = StoreBasename { hash: store_hash, name: name.clone() };
     let compression = CompressionAlgorithm::Zstd;
     let signing_key = CacheSigningKey::new(
         "cache.example.com-1".parse::<KeyOrSignatureName>().unwrap(),
-        [2; 32],
+        [2; _],
     );
 
     let insert = sql!(

@@ -686,12 +686,13 @@ impl Sql {
         ];
 
         let mut depth = 0_usize;
+        let mut ended = false;
 
         let pieces = self
             .pieces
             .iter()
             .map(|(offset, _)| *offset)
-            .filter(|offset| *offset > start && *offset < end);
+            .filter(|offset| *offset >= start && *offset < end);
 
         for offset in pieces {
             let rest = &self.text[offset..];
@@ -702,6 +703,12 @@ impl Sql {
             if rest.starts_with('(') {
                 depth += 1;
             } else if rest.starts_with(')') {
+                // A subquery's span starts inside its parentheses. A closing
+                // parenthesis without an opening one ends the subquery, so the
+                // commas and clauses before it were the subquery's own.
+                if depth == 0 {
+                    ended = false;
+                }
                 depth = depth.saturating_sub(1);
             } else if depth == 0
                 && (rest.starts_with(',')
@@ -709,11 +716,11 @@ impl Sql {
                         .iter()
                         .any(|clause| word.eq_ignore_ascii_case(clause)))
             {
-                return true;
+                ended = true;
             }
         }
 
-        false
+        ended
     }
 
     /// Returns the byte offset of a location in `text`.

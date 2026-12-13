@@ -45,10 +45,10 @@ const SCHEMA: &str = "
 
 #[test]
 fn values_roundtrip() {
-    let id = CacheId::new([1; 15]);
+    let id = CacheId::new([1; _]);
     let name = "cache".parse::<CacheName>().unwrap();
-    let principal = Principal::Account(AccountId::new([2; 15]));
-    let token_hash = SecretTokenHash::new([3; 32]);
+    let principal = Principal::Account(AccountId::new([2; _]));
+    let token_hash = SecretTokenHash::new([3; _]);
     let created_at = Timestamp::from_secs(1_700_000_000);
     let commit_sha = "0123456789abcdef0123456789abcdef01234567"
         .parse::<CommitSha>()

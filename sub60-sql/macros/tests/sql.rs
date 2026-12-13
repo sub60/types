@@ -273,6 +273,92 @@ fn nullable_column_takes_values_and_options() {
 }
 
 #[test]
+fn values_encoded_as_owned_bind_where_optional_borrows_are_expected() {
+    struct Note;
+
+    impl Encode for Note {
+        type Sql<'a> = String;
+
+        fn encode(&self) -> String {
+            String::from("hello")
+        }
+    }
+
+    struct Key;
+
+    impl Encode for Key {
+        type Sql<'a> = [u8; 16];
+
+        fn encode(&self) -> [u8; 16] {
+            [0xab; _]
+        }
+    }
+
+    struct Bytes;
+
+    impl Encode for Bytes {
+        type Sql<'a> = Vec<u8>;
+
+        fn encode(&self) -> Vec<u8> {
+            vec![0xcd]
+        }
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO events (id, type, note)
+        VALUES (1, "login", {Some(Note)}), (2, "logout", {Note})
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(SELECT note FROM events ORDER BY id).all();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        [Some(String::from("hello")), Some(String::from("hello"))]
+    );
+
+    let query = sql!(
+        SELECT
+            {Some(Key): Option<&[u8; 16]>},
+            {Some(Bytes): Option<&[u8]>},
+            {Bytes: Option<&[u8]>}
+    )
+    .one();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        (Some([0xab; 16]), Some(vec![0xcd]), Some(vec![0xcd]))
+    );
+}
+
+#[test]
+fn output_annotation_types_a_subquery() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john"), (2, "jack"))
+            .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(
+        SELECT
+            (SELECT group_concat(name, ",") FROM users) {: Option<String>},
+            (SELECT max(id) FROM users) AS max_id {: Option<i64>}
+    )
+    .one();
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        (Some(String::from("john,jack")), Some(2))
+    );
+}
+
+#[test]
 fn output_annotation_types_an_expression() {
     let db = InMemorySqlite::new::<Users>(SCHEMA);
 
