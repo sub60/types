@@ -176,6 +176,7 @@ mod tests {
     #[cfg(feature = "sqlite-in-memory")]
     #[test]
     fn json_array_is_read_by_json_each() {
+        use crate::params::Single;
         use crate::sqlite::{InMemorySqlite, Sqlite};
         use crate::{Schema, Statement};
 
@@ -197,7 +198,7 @@ mod tests {
         let insert = Statement::new(
             &["INSERT INTO users (id, name) VALUES (1, 'john'), (2, 'jack'), \
                (3, 'jill')"],
-            [],
+            (),
         )
         .execute();
 
@@ -211,7 +212,7 @@ mod tests {
                  json_each(",
                 ")) ORDER BY id",
             ],
-            [JsonArray(ids.iter()).encode().into()],
+            (Single(JsonArray(ids.iter())), ()),
         )
         .all::<String>();
 

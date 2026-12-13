@@ -505,8 +505,10 @@ mod in_memory {
                 .prepared
                 .insert(self.connection.prepare(&statement.to_sql())?);
 
-            let rows = prepared
-                .query(rusqlite::params_from_iter(statement.params()))?;
+            let mut params = Vec::new();
+            statement.encode_params(&mut |value| params.push(value));
+
+            let rows = prepared.query(rusqlite::params_from_iter(params))?;
 
             Ok(InMemoryRows { rows })
         }
@@ -627,7 +629,7 @@ mod in_memory {
 
             let query = Statement::new(
                 &["INSERT INTO users (id, name) VALUES (1, NULL)"],
-                [],
+                (),
             )
             .execute();
 

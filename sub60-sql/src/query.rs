@@ -1,22 +1,18 @@
 use core::marker::PhantomData;
 use core::panic::Location;
-use core::{error, fmt, slice};
+use core::{error, fmt};
 
+use crate::params::Params;
 use crate::typing::{NoColumns, ReadInto, Unchecked};
-use crate::{DecodeError, FromRow, Schema, SqlDialect, SqlType, Value};
+use crate::{DecodeError, FromRow, Schema, SqlDialect, Value};
 
 pub struct Statement<'a, S, C = Unchecked> {
     fragments: &'static [&'static str],
     location: &'static Location<'static>,
-    params: Box<[Param<'a>]>,
+    params: Box<dyn Params + 'a>,
     schema: PhantomData<fn() -> S>,
     /// The types of the statement's output columns.
     columns: PhantomData<fn() -> C>,
-}
-
-pub enum Param<'a> {
-    Single(Value<'a>),
-    List(Box<[Value<'a>]>),
 }
 
 pub struct Query<'a, S, F> {
@@ -66,16 +62,19 @@ impl<'a, S: Schema> Statement<'a, S> {
     /// Creates a statement from the SQL around its parameters and their
     /// values.
     #[track_caller]
-    pub fn new<const F: usize, const P: usize>(
-        fragments: &'static [&'static str; F],
-        params: [Param<'a>; P],
+    pub fn new<P: Params + 'a>(
+        fragments: &'static [&'static str],
+        params: P,
     ) -> Self {
-        const {
-            assert!(
-                F == P + 1,
-                "a statement has one more fragment than it has parameters",
-            );
-        }
+        debug_assert_eq!(
+            {
+                let mut num_params = 0;
+                params.counts(&mut |_| num_params += 1);
+                num_params + 1
+            },
+            fragments.len(),
+            "a statement has one more fragment than it has parameters",
+        );
 
         Self {
             fragments,
@@ -141,8 +140,8 @@ impl<'a, S: Schema, C> Statement<'a, S, C> {
         not(any(feature = "d1", feature = "sqlite-in-memory")),
         expect(dead_code)
     )]
-    pub(crate) fn params(&self) -> impl Iterator<Item = &Value<'a>> {
-        self.params.iter().flat_map(Param::values)
+    pub(crate) fn encode_params<'s>(&'s self, f: &mut dyn FnMut(Value<'s>)) {
+        self.params.encode(f);
     }
 
     #[cfg_attr(
@@ -157,18 +156,24 @@ impl<'a, S: Schema, C> Statement<'a, S, C> {
 
         let mut sql = String::from(*first);
 
+        let mut fragments = rest.iter();
+
         let mut index = 0;
 
-        for (param, fragment) in self.params.iter().zip(rest) {
-            for position in 0..param.values().len() {
+        self.params.counts(&mut |count| {
+            for position in 0..count {
                 if position > 0 {
                     sql.push_str(", ");
                 }
                 S::Dialect::push_placeholder(&mut sql, index);
                 index += 1;
             }
-            sql.push_str(fragment);
-        }
+            sql.push_str(
+                fragments
+                    .next()
+                    .expect("each parameter has a fragment after it"),
+            );
+        });
 
         sql
     }
@@ -180,15 +185,6 @@ impl<'a, S: Schema, C> Statement<'a, S, C> {
             params: self.params,
             schema: PhantomData,
             columns: PhantomData,
-        }
-    }
-}
-
-impl<'a> Param<'a> {
-    fn values(&self) -> &[Value<'a>] {
-        match self {
-            Self::Single(value) => slice::from_ref(value),
-            Self::List(values) => values,
         }
     }
 }
@@ -305,23 +301,12 @@ impl error::Error for DecodeRowError {
     }
 }
 
-impl<'a, T: SqlType + 'a> From<T> for Param<'a> {
-    fn from(sql: T) -> Self {
-        Self::Single(sql.into_value())
-    }
-}
-
-impl<'a, T: SqlType + 'a> FromIterator<T> for Param<'a> {
-    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        Self::List(iter.into_iter().map(SqlType::into_value).collect())
-    }
-}
-
 #[cfg(all(test, feature = "sqlite-in-memory"))]
 mod tests {
     use super::*;
+    use crate::Schema;
+    use crate::params::{List, Single};
     use crate::sqlite::{InMemorySqlite, InMemorySqliteError, Sqlite};
-    use crate::{Encode, Schema};
 
     const SCHEMA: &str = "
         CREATE TABLE users (
@@ -342,7 +327,7 @@ mod tests {
 
         let insert = Statement::new(
             &["INSERT INTO users (id, name) VALUES (", ", ", ")"],
-            [1i64.encode().into(), "john".encode().into()],
+            (Single(1i64), (Single("john"), ())),
         )
         .execute();
 
@@ -350,7 +335,7 @@ mod tests {
 
         let query = Statement::new(
             &["SELECT id, name FROM users WHERE id = ", ""],
-            [1i64.encode().into()],
+            (Single(1i64), ()),
         )
         .one::<(i64, String)>();
 
@@ -361,7 +346,7 @@ mod tests {
     fn one_rejects_no_rows() {
         let db = InMemorySqlite::new::<Users>(SCHEMA);
 
-        let query = Statement::new(&["SELECT id FROM users"], []).one::<i64>();
+        let query = Statement::new(&["SELECT id FROM users"], ()).one::<i64>();
 
         let error = db.run_sync(query).unwrap_err();
 
@@ -376,7 +361,7 @@ mod tests {
         let db = InMemorySqlite::new::<Users>(SCHEMA);
 
         let query =
-            Statement::new(&["SELECT id FROM users"], []).optional::<i64>();
+            Statement::new(&["SELECT id FROM users"], ()).optional::<i64>();
 
         assert_eq!(db.run_sync(query).unwrap(), None);
     }
@@ -387,14 +372,14 @@ mod tests {
 
         let insert = Statement::new(
             &["INSERT INTO users (id, name) VALUES (1, 'john'), (2, 'jack')"],
-            [],
+            (),
         )
         .execute();
 
         db.run_sync(insert).unwrap();
 
         let query =
-            Statement::new(&["SELECT id FROM users"], []).optional::<i64>();
+            Statement::new(&["SELECT id FROM users"], ()).optional::<i64>();
 
         let error = db.run_sync(query).unwrap_err();
 
@@ -413,13 +398,13 @@ mod tests {
 
         let insert = Statement::new(
             &["INSERT INTO users (id, name) VALUES (1, 'john'), (2, 'jack')"],
-            [],
+            (),
         )
         .execute();
 
         db.run_sync(insert).unwrap();
 
-        let query = Statement::new(&["SELECT name FROM users ORDER BY id"], [])
+        let query = Statement::new(&["SELECT name FROM users ORDER BY id"], ())
             .all::<String>();
 
         assert_eq!(db.run_sync(query).unwrap(), ["john", "jack"]);
@@ -432,7 +417,7 @@ mod tests {
         let insert = Statement::new(
             &["INSERT INTO users (id, name) VALUES (1, 'john'), (2, 'jack'), \
                (3, 'jill')"],
-            [],
+            (),
         )
         .execute();
 
@@ -442,7 +427,7 @@ mod tests {
 
         let query = Statement::new(
             &["SELECT name FROM users WHERE id IN (", ") ORDER BY id"],
-            [ids.iter().map(Encode::encode).collect()],
+            (ids.iter().collect::<List<_>>(), ()),
         )
         .all::<String>();
 

@@ -216,12 +216,12 @@ mod tests {
 
         let insert = Statement::new(
             &["INSERT INTO users (id, name) VALUES (1, 'john')"],
-            [],
+            (),
         )
         .execute();
 
         let select =
-            Statement::new(&["SELECT name FROM users"], []).one::<String>();
+            Statement::new(&["SELECT name FROM users"], ()).one::<String>();
 
         assert_eq!(
             db.run_sync((insert, select)).unwrap(),
@@ -235,13 +235,13 @@ mod tests {
 
         let valid = Statement::new(
             &["INSERT INTO users (id, name) VALUES (1, 'john')"],
-            [],
+            (),
         )
         .execute();
 
         let invalid = Statement::new(
             &["INSERT INTO users (id, name) VALUES (2, NULL)"],
-            [],
+            (),
         )
         .execute();
 
@@ -250,7 +250,7 @@ mod tests {
         assert!(matches!(error, InMemorySqliteError::Sqlite(_)), "{error:?}");
 
         let query =
-            Statement::new(&["SELECT id FROM users"], []).optional::<i64>();
+            Statement::new(&["SELECT id FROM users"], ()).optional::<i64>();
 
         assert_eq!(db.run_sync(query).unwrap(), None);
     }
@@ -259,7 +259,7 @@ mod tests {
     fn map_transforms_the_output() {
         let db = InMemorySqlite::new::<Users>(SCHEMA);
 
-        let query = Statement::new(&["SELECT id FROM users"], [])
+        let query = Statement::new(&["SELECT id FROM users"], ())
             .optional::<i64>()
             .map(|id| id.is_some());
 

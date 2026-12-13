@@ -113,25 +113,32 @@ impl Db for D1 {
             for statement in statements {
                 let params = Array::new();
 
-                for value in statement.params() {
+                let mut too_large = None;
+
+                statement.encode_params(&mut |value| {
                     let value = match value {
-                        Value::Blob(bytes) => Uint8Array::from(&**bytes).into(),
+                        Value::Blob(bytes) => Uint8Array::from(&*bytes).into(),
                         Value::Integer(integer)
                             if integer.unsigned_abs() > 1 << 53 =>
                         {
-                            return Err(D1Error::IntegerTooLarge {
-                                integer: *integer,
-                                location: statement.location(),
-                            });
+                            too_large.get_or_insert(integer);
+                            return;
                         },
                         Value::Integer(integer) => {
-                            JsValue::from_f64(*integer as f64)
+                            JsValue::from_f64(integer as f64)
                         },
                         Value::Null => JsValue::NULL,
-                        Value::Real(real) => JsValue::from_f64(*real),
-                        Value::Text(text) => JsValue::from_str(text),
+                        Value::Real(real) => JsValue::from_f64(real),
+                        Value::Text(text) => JsValue::from_str(&text),
                     };
                     params.push(&value);
+                });
+
+                if let Some(integer) = too_large {
+                    return Err(D1Error::IntegerTooLarge {
+                        integer,
+                        location: statement.location(),
+                    });
                 }
 
                 let sql = statement.to_sql();

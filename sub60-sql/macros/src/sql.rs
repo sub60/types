@@ -19,7 +19,7 @@ use syn::{Expr, Lit, Token, Type};
 
 use crate::infer::{self, Output, Primitive, Term};
 
-#[expect(clippy::cognitive_complexity, clippy::too_many_lines)]
+#[expect(clippy::too_many_lines)]
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut sql = Sql {
         fragments: vec![String::new()],
@@ -205,7 +205,11 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let params = binds
         .into_iter()
         .zip(bind_types)
-        .map(|(bind, ty)| bind.into_param(&ty));
+        .map(|(bind, ty)| bind.into_param(&ty))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .fold(quote!(()), |rest, param| quote!((#param, #rest)));
 
     Ok(quote! {
         {
@@ -213,10 +217,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             #(#checks)*
             ::sub60_sql::typing::in_schema(
                 #schema,
-                ::sub60_sql::Statement::new(
-                    &[#(#fragments),*],
-                    [#(#params),*],
-                ),
+                ::sub60_sql::Statement::new(&[#(#fragments),*], #params),
             )
             #with_columns
         }
@@ -520,28 +521,33 @@ impl Bind {
         // whole macro call when their hygiene differs.
         let span = Span::mixed_site().located_at(span);
         let expected = Ident::new("expected", span);
+        let value = Ident::new("value", span);
 
         if is_list {
             quote_spanned! {span=>
                 {
                     let #expected = #ty;
-                    ::core::iter::Iterator::collect(::core::iter::Iterator::map(
-                        ::core::iter::IntoIterator::into_iter(#expr),
-                        |item| {
-                            use ::sub60_sql::{typing::CheckType as _, Encode as _};
-                            item.check_type(#expected).encode()
-                        },
-                    ))
+                    ::core::iter::Iterator::collect::<::sub60_sql::params::List<_>>(
+                        ::core::iter::Iterator::inspect(
+                            ::core::iter::IntoIterator::into_iter(#expr),
+                            |item| {
+                                use ::sub60_sql::typing::CheckType as _;
+                                item.check_type(#expected);
+                            },
+                        ),
+                    )
                 }
             }
         } else {
             quote_spanned! {span=>
                 {
                     let #expected = #ty;
-                    use ::sub60_sql::{typing::CheckType as _, Encode as _};
-                    ::core::convert::Into::into(
-                        (#expr).check_type(#expected).encode(),
-                    )
+                    let #value = #expr;
+                    {
+                        use ::sub60_sql::typing::CheckType as _;
+                        #value.check_type(#expected);
+                    }
+                    ::sub60_sql::params::Single(#value)
                 }
             }
         }

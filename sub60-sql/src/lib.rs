@@ -14,6 +14,8 @@ mod decode;
 mod encode;
 mod from_row;
 mod json;
+#[doc(hidden)]
+pub mod params;
 mod query;
 mod schema;
 mod sql_dialect;

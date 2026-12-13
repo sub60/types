@@ -172,7 +172,7 @@ fn column_annotations_check_the_schema() {
     let name = UserName(String::from("john"));
 
     let insert = sql!(
-        INSERT INTO users (id, name) VALUES ({id: users.id}, {name: users.name})
+        INSERT INTO users (id, name) VALUES ({id: users.id}, {&name: users.name})
     )
     .execute();
 
@@ -220,6 +220,23 @@ fn query_function_binds_text_borrowed_by_an_argument() {
     let name = UserName(String::from("john"));
 
     assert_eq!(db.run_sync(user_id(&name)).unwrap(), 1);
+}
+
+#[test]
+fn query_function_binds_text_it_builds() {
+    fn user_id(first_letter: char) -> Query<'static, Users, One<i64>> {
+        let name = format!("{first_letter}ohn");
+        sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john")).execute();
+
+    db.run_sync(insert).unwrap();
+
+    assert_eq!(db.run_sync(user_id('j')).unwrap(), 1);
 }
 
 #[test]
