@@ -93,19 +93,19 @@ impl Db for D1 {
     type Error = D1Error;
 
     #[expect(clippy::too_many_lines)]
-    fn run<'a, B>(
+    fn run<B>(
         &self,
         batch: B,
     ) -> impl Future<Output = Result<B::Output, D1Error>> + Send
     where
-        B: Batch<'a, Schema: Schema<Dialect = Sqlite>> + Send,
+        B: Batch<Schema: Schema<Dialect = Sqlite>> + Send,
     {
         let database =
             self.database.as_ref().unchecked_ref::<types::D1Database>();
 
-        let (statements, decoder) = batch.split();
-
         SendFuture::new(async move {
+            let (statements, decoder) = batch.split();
+
             let prepared = Array::new();
 
             let mut locations = Vec::new();

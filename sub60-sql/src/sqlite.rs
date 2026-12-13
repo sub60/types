@@ -427,12 +427,12 @@ mod in_memory {
             Database::new(Self { connection: Mutex::new(connection) })
         }
 
-        fn run_sync<'a, B>(
+        fn run_sync<B>(
             &self,
             batch: B,
         ) -> Result<B::Output, InMemorySqliteError>
         where
-            B: Batch<'a, Schema: Schema<Dialect = Sqlite>>,
+            B: Batch<Schema: Schema<Dialect = Sqlite>>,
         {
             let mut connection =
                 self.connection.lock().unwrap_or_else(PoisonError::into_inner);
@@ -464,7 +464,7 @@ mod in_memory {
 
     impl<S: Schema<Dialect = Sqlite>> Database<InMemorySqlite, S> {
         /// Runs a batch synchronously.
-        pub fn run_sync<'a, B: Batch<'a, Schema = S>>(
+        pub fn run_sync<B: Batch<Schema = S>>(
             &self,
             batch: B,
         ) -> Result<B::Output, InMemorySqliteError> {
@@ -476,9 +476,9 @@ mod in_memory {
         type Dialect = Sqlite;
         type Error = InMemorySqliteError;
 
-        async fn run<'a, B>(&self, batch: B) -> Result<B::Output, Self::Error>
+        async fn run<B>(&self, batch: B) -> Result<B::Output, Self::Error>
         where
-            B: Batch<'a, Schema: Schema<Dialect = Sqlite>> + Send,
+            B: Batch<Schema: Schema<Dialect = Sqlite>> + Send,
         {
             self.run_sync(batch)
         }

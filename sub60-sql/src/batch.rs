@@ -3,15 +3,19 @@ use core::iter::{self, Chain, Once};
 use crate::{Fetch, FetchError, Query, Row, Schema, Statement, ValueRef};
 
 /// A trait for queries that run together in one transaction.
-pub trait Batch<'a> {
+pub trait Batch {
     type Output;
     type Schema: Schema;
-    type Statements: Iterator<Item = Statement<'a, Self::Schema>>;
+    type Statements<'s>: Iterator<Item = Statement<'s, Self::Schema>>
+    where
+        Self: 's;
     type Decoder: Decoder<Output = Self::Output>;
 
     /// Splits the batch into its statements and the decoder of their result
     /// sets.
-    fn split(self) -> (Self::Statements, Self::Decoder);
+    fn split<'s>(self) -> (Self::Statements<'s>, Self::Decoder)
+    where
+        Self: 's;
 
     /// Returns new [`Batch`] whose output is `f` applied to this batch's
     /// output.
@@ -64,25 +68,37 @@ pub struct Map<I, F> {
     f: F,
 }
 
-impl<'a, S: Schema, F: Fetch> Batch<'a> for Query<'a, S, F> {
+impl<S: Schema, F: Fetch> Batch for Query<'_, S, F> {
     type Output = F::Output;
     type Schema = S;
-    type Statements = Once<Statement<'a, S>>;
+    type Statements<'s>
+        = Once<Statement<'s, S>>
+    where
+        Self: 's;
     type Decoder = F;
 
-    fn split(self) -> (Self::Statements, Self::Decoder) {
+    fn split<'s>(self) -> (Self::Statements<'s>, Self::Decoder)
+    where
+        Self: 's,
+    {
         let (statement, fetch) = self.into_parts();
         (iter::once(statement), fetch)
     }
 }
 
-impl<'a, B: Batch<'a>, T, F: FnOnce(B::Output) -> T> Batch<'a> for Map<B, F> {
+impl<B: Batch, T, F: FnOnce(B::Output) -> T> Batch for Map<B, F> {
     type Output = T;
     type Schema = B::Schema;
-    type Statements = B::Statements;
+    type Statements<'s>
+        = B::Statements<'s>
+    where
+        Self: 's;
     type Decoder = Map<B::Decoder, F>;
 
-    fn split(self) -> (Self::Statements, Self::Decoder) {
+    fn split<'s>(self) -> (Self::Statements<'s>, Self::Decoder)
+    where
+        Self: 's,
+    {
         let (statements, decoder) = self.inner.split();
         (statements, Map { inner: decoder, f: self.f })
     }
@@ -135,18 +151,23 @@ macro_rules! chain {
 
 macro_rules! impl_batch_for_tuple {
     ($First:ident $(, $Rest:ident)+) => {
-        impl<'a, $First, $($Rest),+> Batch<'a> for ($First, $($Rest,)+)
+        impl<$First, $($Rest),+> Batch for ($First, $($Rest,)+)
         where
-            $First: Batch<'a>,
-            $($Rest: Batch<'a, Schema = $First::Schema>,)+
+            $First: Batch,
+            $($Rest: Batch<Schema = $First::Schema>,)+
         {
             type Output = ($First::Output, $($Rest::Output,)+);
             type Schema = $First::Schema;
-            type Statements =
-                chain_type!($First::Statements, $($Rest::Statements),+);
+            type Statements<'s>
+                = chain_type!($First::Statements<'s>, $($Rest::Statements<'s>),+)
+            where
+                Self: 's;
             type Decoder = ($First::Decoder, $($Rest::Decoder,)+);
 
-            fn split(self) -> (Self::Statements, Self::Decoder) {
+            fn split<'s>(self) -> (Self::Statements<'s>, Self::Decoder)
+            where
+                Self: 's,
+            {
                 #[expect(non_snake_case)]
                 let ($First, $($Rest,)+) = self;
                 #[expect(non_snake_case)]

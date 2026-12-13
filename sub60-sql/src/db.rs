@@ -7,10 +7,10 @@ pub trait Db {
 
     type Error: Error;
 
-    fn run<'a, B>(
+    fn run<B>(
         &self,
         batch: B,
     ) -> impl Future<Output = Result<B::Output, Self::Error>> + Send
     where
-        B: Batch<'a, Schema: Schema<Dialect = Self::Dialect>> + Send;
+        B: Batch<Schema: Schema<Dialect = Self::Dialect>> + Send;
 }

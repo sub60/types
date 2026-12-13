@@ -13,7 +13,7 @@ impl<D: Db, S: Schema<Dialect = D::Dialect>> Database<D, S> {
         Self { db, schema: PhantomData }
     }
 
-    pub fn run<'a, B: Batch<'a, Schema = S> + Send>(
+    pub fn run<B: Batch<Schema = S> + Send>(
         &self,
         batch: B,
     ) -> impl Future<Output = Result<B::Output, D::Error>> + Send {

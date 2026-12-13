@@ -1,5 +1,6 @@
 use sub60_sql::sqlite::{InMemorySqlite, Sqlite, generate_tables};
 use sub60_sql::{
+    Batch,
     Decode,
     DecodeError,
     Encode,
@@ -237,6 +238,28 @@ fn query_function_binds_text_it_builds() {
     db.run_sync(insert).unwrap();
 
     assert_eq!(db.run_sync(user_id('j')).unwrap(), 1);
+}
+
+#[test]
+fn batch_runs_queries_borrowing_for_different_lifetimes() {
+    fn user_count() -> impl Batch<Schema = Users, Output = i64> {
+        sql!(SELECT count(*) FROM users).one()
+    }
+
+    fn user_id(name: &str) -> impl Batch<Schema = Users, Output = i64> {
+        sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john")).execute();
+
+    db.run_sync(insert).unwrap();
+
+    let name = String::from("john");
+
+    assert_eq!(db.run_sync((user_count(), user_id(&name))).unwrap(), (1, 1));
 }
 
 #[test]
