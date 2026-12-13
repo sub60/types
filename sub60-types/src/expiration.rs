@@ -78,6 +78,31 @@ impl schemars::JsonSchema for Expiration {
     }
 }
 
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for Expiration {
+    type Sql<'a> = Option<i64>;
+
+    fn encode(&self) -> Option<i64> {
+        match self {
+            Self::Never => None,
+            Self::At(timestamp) => Some(sub60_sql::Encode::encode(timestamp)),
+        }
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for Expiration {
+    type Sql<'r> = Option<i64>;
+
+    fn decode(secs: Option<i64>) -> Result<Self, sub60_sql::DecodeError> {
+        match secs {
+            None => Ok(Self::Never),
+            Some(secs) => <crate::Timestamp as sub60_sql::Decode>::decode(secs)
+                .map(Self::At),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -157,6 +157,11 @@ impl SecretTokenHash {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    #[inline]
+    pub const fn new(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
 }
 
 impl fmt::Debug for SecretToken {
@@ -230,6 +235,24 @@ impl FromStr for SecretToken {
 }
 
 impl error::Error for ParseSecretTokenError {}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for SecretTokenHash {
+    type Sql<'a> = &'a [u8; 32];
+
+    fn encode(&self) -> &[u8; 32] {
+        self.as_bytes()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for SecretTokenHash {
+    type Sql<'r> = &'r [u8; 32];
+
+    fn decode(bytes: &[u8; 32]) -> Result<Self, sub60_sql::DecodeError> {
+        Ok(Self::new(*bytes))
+    }
+}
 
 #[cfg(test)]
 mod tests {

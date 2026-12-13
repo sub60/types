@@ -104,3 +104,24 @@ impl TryFrom<AnyResourceId> for Principal {
         }
     }
 }
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for Principal {
+    type Sql<'a> = [u8; 16];
+
+    fn encode(&self) -> [u8; 16] {
+        AnyResourceId::from(*self).to_bytes()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for Principal {
+    type Sql<'r> = &'r [u8; 16];
+
+    fn decode(bytes: &[u8; 16]) -> Result<Self, sub60_sql::DecodeError> {
+        AnyResourceId::from_bytes(*bytes)
+            .ok()
+            .and_then(|id| Self::try_from(id).ok())
+            .ok_or_else(|| sub60_sql::DecodeError::new::<Self>(bytes))
+    }
+}

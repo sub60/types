@@ -110,6 +110,26 @@ impl Resource for CiJob {
 
 impl core::error::Error for HostSoftwareFromStrError {}
 
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for HostSoftware {
+    type Sql<'a> = &'a str;
+
+    fn encode(&self) -> &str {
+        self.as_str()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for HostSoftware {
+    type Sql<'r> = &'r str;
+
+    fn decode(text: &str) -> Result<Self, sub60_sql::DecodeError> {
+        text.parse().map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(text).with_source(error)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

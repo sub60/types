@@ -407,6 +407,13 @@ impl<const N: usize> ColumnSql for &[u8; N] {
     type Owned = [u8; N];
 }
 
+impl<const N: usize> ColumnSql for [u8; N] {
+    type Class = Blob;
+    type Like<U: ColumnSql + Encode> = U;
+    type NonNull = Self;
+    type Owned = Self;
+}
+
 impl ColumnSql for Vec<u8> {
     type Class = Blob;
     type Like<U: ColumnSql + Encode> = U;
@@ -504,6 +511,10 @@ impl<C: Typed, T> FitsAs<C, C, Option<T>> for T {}
 impl FitsAs<Text, Text, &str> for String {}
 
 impl FitsAs<Blob, Blob, &[u8]> for Vec<u8> {}
+
+impl<const N: usize> FitsAs<Blob, Blob, &[u8; N]> for [u8; N] {}
+
+impl<const N: usize> FitsAs<Blob, Blob, Option<&[u8; N]>> for [u8; N] {}
 
 // A value of any type can be read out of an `Any` or bound to one.
 impl<D, S, T> FitsAs<Untyped, D, T> for S {}

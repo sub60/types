@@ -26,6 +26,8 @@ impl<'a> SqlType<'a> for &'a [u8] {}
 
 impl<'a, const N: usize> SqlType<'a> for &'a [u8; N] {}
 
+impl<const N: usize> SqlType<'_> for [u8; N] {}
+
 impl SqlType<'_> for Vec<u8> {}
 
 impl<'a, T: SqlType<'a>> SqlType<'a> for Option<T> {}

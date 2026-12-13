@@ -90,6 +90,46 @@ impl core::error::Error for BasePlanFromStrError {}
 
 impl core::error::Error for PaidPlanFromStrError {}
 
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for BasePlan {
+    type Sql<'a> = &'a str;
+
+    fn encode(&self) -> &str {
+        self.as_str()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for BasePlan {
+    type Sql<'r> = &'r str;
+
+    fn decode(text: &str) -> Result<Self, sub60_sql::DecodeError> {
+        text.parse().map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(text).with_source(error)
+        })
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for PaidPlan {
+    type Sql<'a> = &'a str;
+
+    fn encode(&self) -> &str {
+        self.as_str()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for PaidPlan {
+    type Sql<'r> = &'r str;
+
+    fn decode(text: &str) -> Result<Self, sub60_sql::DecodeError> {
+        text.parse().map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(text).with_source(error)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

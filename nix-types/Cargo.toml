@@ -5,6 +5,7 @@ edition.workspace = true
 
 [features]
 schemars = ["dep:schemars"]
+sql = ["dep:sub60-sql"]
 
 [dependencies]
 base64 = { workspace = true }
@@ -18,6 +19,10 @@ smallvec = { workspace = true }
 smol_str = { workspace = true, features = ["serde"] }
 
 schemars = { workspace = true, optional = true }
+sub60-sql = { workspace = true, optional = true }
+
+[dev-dependencies]
+sub60-sql = { workspace = true, features = ["sqlite-in-memory"] }
 
 [lints]
 workspace = true

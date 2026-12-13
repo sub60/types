@@ -61,6 +61,26 @@ impl FromStr for Currency {
 
 impl core::error::Error for CurrencyFromStrError {}
 
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for Currency {
+    type Sql<'a> = &'a str;
+
+    fn encode(&self) -> &str {
+        self.iso_code()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for Currency {
+    type Sql<'r> = &'r str;
+
+    fn decode(text: &str) -> Result<Self, sub60_sql::DecodeError> {
+        text.parse().map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(text).with_source(error)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

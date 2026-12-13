@@ -742,6 +742,7 @@ dependencies = [
  "serde_with",
  "smallvec",
  "smol_str",
+ "sub60-sql",
 ]
 
 [[package]]
@@ -1165,6 +1166,7 @@ dependencies = [
  "serde_with",
  "sha2",
  "smol_str",
+ "sub60-sql",
  "sub60-types-macros",
 ]
 

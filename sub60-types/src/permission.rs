@@ -356,6 +356,26 @@ impl core::error::Error for ActionFromStrError {}
 
 impl core::error::Error for ResourceNotWithinError {}
 
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for Action {
+    type Sql<'a> = &'a str;
+
+    fn encode(&self) -> &str {
+        self.as_str()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for Action {
+    type Sql<'r> = &'r str;
+
+    fn decode(text: &str) -> Result<Self, sub60_sql::DecodeError> {
+        text.parse().map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(text).with_source(error)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

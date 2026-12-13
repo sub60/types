@@ -150,6 +150,26 @@ impl FromStr for ContentAddressMethod {
     }
 }
 
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for ContentAddress {
+    type Sql<'a> = alloc::string::String;
+
+    fn encode(&self) -> alloc::string::String {
+        alloc::string::ToString::to_string(self)
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for ContentAddress {
+    type Sql<'r> = &'r str;
+
+    fn decode(text: &str) -> Result<Self, sub60_sql::DecodeError> {
+        text.parse().map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(text).with_source(error)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::format;

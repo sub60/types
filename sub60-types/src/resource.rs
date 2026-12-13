@@ -412,6 +412,67 @@ fn parse_id(
     Ok((kind, random))
 }
 
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for ResourceKind {
+    type Sql<'a> = &'a str;
+
+    fn encode(&self) -> &str {
+        self.as_str()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for ResourceKind {
+    type Sql<'r> = &'r str;
+
+    fn decode(text: &str) -> Result<Self, sub60_sql::DecodeError> {
+        text.parse().map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(text).with_source(error)
+        })
+    }
+}
+
+#[cfg(feature = "sql")]
+impl<R: Resource> sub60_sql::Encode for ResourceId<R> {
+    type Sql<'a>
+        = [u8; 16]
+    where
+        Self: 'a;
+
+    fn encode(&self) -> [u8; 16] {
+        self.to_bytes()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl<R: Resource> sub60_sql::Decode for ResourceId<R> {
+    type Sql<'r> = &'r [u8; 16];
+
+    fn decode(bytes: &[u8; 16]) -> Result<Self, sub60_sql::DecodeError> {
+        Self::from_bytes(*bytes)
+            .map_err(|_| sub60_sql::DecodeError::new::<Self>(bytes))
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for AnyResourceId {
+    type Sql<'a> = [u8; 16];
+
+    fn encode(&self) -> [u8; 16] {
+        self.to_bytes()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for AnyResourceId {
+    type Sql<'r> = &'r [u8; 16];
+
+    fn decode(bytes: &[u8; 16]) -> Result<Self, sub60_sql::DecodeError> {
+        Self::from_bytes(*bytes)
+            .map_err(|_| sub60_sql::DecodeError::new::<Self>(bytes))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::format;

@@ -76,7 +76,11 @@
     {
       packages = forEachSystem (
         system: _pkgs: {
-          tests = (workspaces.${system}.build.override { tests = true; }).tests;
+          tests =
+            (workspaces.${system}.build.override {
+              allFeatures = true;
+              tests = true;
+            }).tests;
         }
       );
 

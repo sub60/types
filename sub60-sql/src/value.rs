@@ -93,6 +93,12 @@ impl<'a, const N: usize> From<&'a [u8; N]> for Value<'a> {
     }
 }
 
+impl<const N: usize> From<[u8; N]> for Value<'_> {
+    fn from(bytes: [u8; N]) -> Self {
+        Self::Blob(Cow::Owned(bytes.to_vec()))
+    }
+}
+
 impl From<Vec<u8>> for Value<'_> {
     fn from(bytes: Vec<u8>) -> Self {
         Self::Blob(Cow::Owned(bytes))
@@ -194,6 +200,14 @@ impl<'a, const N: usize> TryFrom<ValueRef<'a>> for &'a [u8; N] {
     }
 }
 
+impl<const N: usize> TryFrom<ValueRef<'_>> for [u8; N] {
+    type Error = DecodeError;
+
+    fn try_from(value: ValueRef<'_>) -> Result<Self, DecodeError> {
+        <&[u8; N]>::try_from(value).copied()
+    }
+}
+
 impl TryFrom<ValueRef<'_>> for Vec<u8> {
     type Error = DecodeError;
 
@@ -240,5 +254,19 @@ mod tests {
     #[test]
     fn integer_does_not_decode_as_real() {
         assert!(f64::try_from(ValueRef::Integer(3)).is_err());
+    }
+
+    #[test]
+    fn blob_decodes_as_array_of_its_length() {
+        assert_eq!(
+            <[u8; 2]>::try_from(ValueRef::Blob(&[1, 2])).unwrap(),
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn blob_does_not_decode_as_array_of_another_length() {
+        assert!(<&[u8; 16]>::try_from(ValueRef::Blob(&[0; 15])).is_err());
+        assert!(<[u8; 16]>::try_from(ValueRef::Blob(&[0; 17])).is_err());
     }
 }

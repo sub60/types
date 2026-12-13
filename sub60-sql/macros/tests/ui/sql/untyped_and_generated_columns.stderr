@@ -1,11 +1,16 @@
+error[E0271]: type mismatch resolving `<Any as ColumnSql>::Owned == String`
+  --> tests/ui/sql/untyped_and_generated_columns.rs:21:5
+   |
+21 |     sql!(SELECT payload FROM users).all()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `String`, found `Any`
+   |
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0277]: this column has no SQL type
   --> tests/ui/sql/untyped_and_generated_columns.rs:21:17
    |
 21 |     sql!(SELECT payload FROM users).all()
-   |     ------------^^^^^^^------------
-   |     |           |
-   |     |           write the type to read it into after it, like `{: String}`
-   |     required by a bound introduced by this call
+   |                 ^^^^^^^ write the type to read it into after it, like `{: String}`
    |
    = help: the trait `sub60_sql::typing::Readable` is not implemented for `sub60_sql::Any`
 note: required by a bound in `sub60_sql::typing::owned_of`
@@ -15,14 +20,6 @@ note: required by a bound in `sub60_sql::typing::owned_of`
 ...
    |     <C::Sql<'a> as ColumnSql>::Owned: Readable,
    |                                       ^^^^^^^^ required by this bound in `owned_of`
-   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0271]: type mismatch resolving `<Any as ColumnSql>::Owned == String`
-  --> tests/ui/sql/untyped_and_generated_columns.rs:21:5
-   |
-21 |     sql!(SELECT payload FROM users).all()
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `String`, found `Any`
-   |
    = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the column `name_length` is read-only

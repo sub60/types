@@ -217,6 +217,24 @@ const fn decode_digit(byte: u8) -> u8 {
     panic!("Nix32Digest is always validated")
 }
 
+#[cfg(feature = "sql")]
+impl<const NUM_BYTES: usize> sub60_sql::Encode for Nix32Digest<NUM_BYTES> {
+    type Sql<'a> = &'a [u8; NUM_BYTES];
+
+    fn encode(&self) -> &[u8; NUM_BYTES] {
+        self.as_bytes()
+    }
+}
+
+#[cfg(feature = "sql")]
+impl<const NUM_BYTES: usize> sub60_sql::Decode for Nix32Digest<NUM_BYTES> {
+    type Sql<'r> = &'r [u8; NUM_BYTES];
+
+    fn decode(bytes: &[u8; NUM_BYTES]) -> Result<Self, sub60_sql::DecodeError> {
+        Ok(Self::new(*bytes))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::string::ToString;

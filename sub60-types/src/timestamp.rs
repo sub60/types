@@ -82,3 +82,24 @@ impl<'de> serde::Deserialize<'de> for Timestamp {
         u64::deserialize(deserializer).map(Self)
     }
 }
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Encode for Timestamp {
+    type Sql<'a> = i64;
+
+    fn encode(&self) -> i64 {
+        // No real timestamp is 2^63 seconds after the epoch.
+        i64::try_from(self.0).unwrap_or(i64::MAX)
+    }
+}
+
+#[cfg(feature = "sql")]
+impl sub60_sql::Decode for Timestamp {
+    type Sql<'r> = i64;
+
+    fn decode(secs: i64) -> Result<Self, sub60_sql::DecodeError> {
+        u64::try_from(secs).map(Self).map_err(|error| {
+            sub60_sql::DecodeError::new::<Self>(secs).with_source(error)
+        })
+    }
+}

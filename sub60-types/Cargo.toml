@@ -5,6 +5,7 @@ edition.workspace = true
 
 [features]
 axum = ["dep:axum", "sub60-types-macros/axum"]
+sql = ["dep:sub60-sql"]
 
 [dependencies]
 bytes = { workspace = true }
@@ -26,6 +27,10 @@ smol_str = { workspace = true, features = ["serde"] }
 sub60-types-macros = { workspace = true }
 
 axum = { workspace = true, optional = true }
+sub60-sql = { workspace = true, optional = true }
+
+[dev-dependencies]
+sub60-sql = { workspace = true, features = ["sqlite-in-memory"] }
 
 [lints]
 workspace = true
