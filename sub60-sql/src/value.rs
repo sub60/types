@@ -1,7 +1,7 @@
 use alloc::borrow::Cow;
 use core::fmt;
 
-use crate::{Decode, DecodeError, SqlType};
+use crate::{Decode, DecodeError};
 
 #[derive(Debug, PartialEq)]
 pub enum Value<'a> {
@@ -69,8 +69,8 @@ impl From<i64> for Value<'_> {
     }
 }
 
-impl<'a> From<&'a str> for Value<'a> {
-    fn from(text: &'a str) -> Self {
+impl<'a, 'b: 'a> From<&'b str> for Value<'a> {
+    fn from(text: &'b str) -> Self {
         Self::Text(Cow::Borrowed(text))
     }
 }
@@ -81,14 +81,14 @@ impl From<String> for Value<'_> {
     }
 }
 
-impl<'a> From<&'a [u8]> for Value<'a> {
-    fn from(bytes: &'a [u8]) -> Self {
+impl<'a, 'b: 'a> From<&'b [u8]> for Value<'a> {
+    fn from(bytes: &'b [u8]) -> Self {
         Self::Blob(Cow::Borrowed(bytes))
     }
 }
 
-impl<'a, const N: usize> From<&'a [u8; N]> for Value<'a> {
-    fn from(bytes: &'a [u8; N]) -> Self {
+impl<'a, 'b: 'a, const N: usize> From<&'b [u8; N]> for Value<'a> {
+    fn from(bytes: &'b [u8; N]) -> Self {
         Self::Blob(Cow::Borrowed(bytes))
     }
 }
@@ -216,7 +216,9 @@ impl TryFrom<ValueRef<'_>> for Vec<u8> {
     }
 }
 
-impl<'a, T: SqlType<'a>> TryFrom<ValueRef<'a>> for Option<T> {
+impl<'a, T: TryFrom<ValueRef<'a>, Error = DecodeError>> TryFrom<ValueRef<'a>>
+    for Option<T>
+{
     type Error = DecodeError;
 
     fn try_from(value: ValueRef<'a>) -> Result<Self, DecodeError> {

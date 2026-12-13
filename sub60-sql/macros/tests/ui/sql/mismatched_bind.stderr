@@ -9,8 +9,8 @@ note: required by a bound in `sub60_sql::typing::CheckType::check_type`
   --> $WORKSPACE/sub60-sql/src/typing.rs
    |
    | pub trait CheckType {
-   |     fn check_type<'a, T>(&'a self, _: PhantomData<T>) -> &'a Self
+   |     fn check_type<'a, 'e, T>(&'a self, _: PhantomData<T>) -> &'a Self
 ...
-   |         Self: Encode<Sql<'a>: Fits<T::Sql<'a>>>,
+   |         Self: Encode<Sql<'a>: Fits<T::Sql<'e>>>,
    |                               ^^^^^^^^^^^^^^^^ required by this bound in `CheckType::check_type`
    = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

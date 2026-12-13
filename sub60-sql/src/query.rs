@@ -305,15 +305,15 @@ impl error::Error for DecodeRowError {
     }
 }
 
-impl<'a, T: SqlType<'a>> From<T> for Param<'a> {
+impl<'a, T: SqlType + 'a> From<T> for Param<'a> {
     fn from(sql: T) -> Self {
-        Self::Single(sql.into())
+        Self::Single(sql.into_value())
     }
 }
 
-impl<'a, T: SqlType<'a>> FromIterator<T> for Param<'a> {
+impl<'a, T: SqlType + 'a> FromIterator<T> for Param<'a> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        Self::List(iter.into_iter().map(Into::into).collect())
+        Self::List(iter.into_iter().map(SqlType::into_value).collect())
     }
 }
 

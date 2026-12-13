@@ -3,10 +3,10 @@ use alloc::format;
 use alloc::string::String;
 use core::{any, error, fmt};
 
-use crate::{SqlType, Value, ValueRef};
+use crate::{SqlType, ValueRef};
 
 pub trait Decode: Sized {
-    type Sql<'r>: SqlType<'r>;
+    type Sql<'r>: SqlType + TryFrom<ValueRef<'r>, Error = DecodeError>;
 
     fn decode(sql: Self::Sql<'_>) -> Result<Self, DecodeError>;
 }
@@ -21,8 +21,8 @@ pub struct DecodeError {
 
 impl DecodeError {
     /// Creates an error saying that a `T` couldnt't be decoded from `sql`.
-    pub fn new<'a, T>(sql: impl SqlType<'a>) -> Self {
-        let value: Value<'a> = sql.into();
+    pub fn new<T>(sql: impl SqlType) -> Self {
+        let value = sql.into_value();
 
         Self {
             type_name: any::type_name::<T>(),

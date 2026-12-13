@@ -1,7 +1,7 @@
 use crate::SqlType;
 
 pub trait Encode {
-    type Sql<'a>: SqlType<'a>
+    type Sql<'a>: SqlType
     where
         Self: 'a;
 
@@ -94,14 +94,14 @@ impl<T: Encode> Encode for Option<T> {
     }
 }
 
-impl<T: Encode + ?Sized> Encode for &T {
+impl<'b, T: Encode + ?Sized> Encode for &'b T {
     type Sql<'a>
-        = T::Sql<'a>
+        = T::Sql<'b>
     where
         Self: 'a;
 
-    fn encode(&self) -> Self::Sql<'_> {
-        (**self).encode()
+    fn encode(&self) -> T::Sql<'b> {
+        T::encode(self)
     }
 }
 

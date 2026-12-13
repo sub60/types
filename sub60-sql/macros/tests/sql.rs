@@ -205,6 +205,54 @@ fn query_function_binds_a_borrowed_argument() {
 }
 
 #[test]
+fn query_function_binds_text_borrowed_by_an_argument() {
+    fn user_id(name: &UserName) -> Query<'_, Users, One<i64>> {
+        sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john")).execute();
+
+    db.run_sync(insert).unwrap();
+
+    let name = UserName(String::from("john"));
+
+    assert_eq!(db.run_sync(user_id(&name)).unwrap(), 1);
+}
+
+#[test]
+fn query_function_binds_an_owned_argument_encoded_as_static_text() {
+    enum Name {
+        John,
+    }
+
+    impl Encode for Name {
+        type Sql<'a> = &'static str;
+
+        fn encode(&self) -> &'static str {
+            match self {
+                Self::John => "john",
+            }
+        }
+    }
+
+    fn user_id(name: Name) -> Query<'static, Users, One<i64>> {
+        sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john")).execute();
+
+    db.run_sync(insert).unwrap();
+
+    assert_eq!(db.run_sync(user_id(Name::John)).unwrap(), 1);
+}
+
+#[test]
 fn nullable_column_takes_values_and_options() {
     let db = InMemorySqlite::new::<Users>(SCHEMA);
 

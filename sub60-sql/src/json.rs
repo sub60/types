@@ -1,6 +1,6 @@
 use core::fmt::Write;
 
-use crate::{Encode, Value};
+use crate::{Encode, SqlType, Value};
 
 /// Binds a list of values as a single JSON array.
 ///
@@ -47,7 +47,7 @@ where
 
 impl<T: Encode> JsonElement for T {
     fn push_json(&self, json: &mut String) {
-        let value: Value<'_> = self.encode().into();
+        let value = self.encode().into_value();
 
         match value {
             Value::Blob(_) => panic!(

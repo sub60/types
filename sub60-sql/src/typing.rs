@@ -75,10 +75,10 @@ pub trait ColumnSql {
 pub struct Char<const C: char>;
 
 pub trait CheckType {
-    fn check_type<'a, T>(&'a self, _: PhantomData<T>) -> &'a Self
+    fn check_type<'a, 'e, T>(&'a self, _: PhantomData<T>) -> &'a Self
     where
-        T: Encode + ?Sized + 'a,
-        Self: Encode<Sql<'a>: Fits<T::Sql<'a>>>,
+        T: Encode + ?Sized + 'e,
+        Self: Encode<Sql<'a>: Fits<T::Sql<'e>>>,
     {
         self
     }
@@ -444,11 +444,9 @@ impl Encode for Any {
     }
 }
 
-impl SqlType<'_> for Any {}
-
-impl From<Any> for Value<'_> {
-    fn from(any: Any) -> Self {
-        match any {}
+impl SqlType for Any {
+    fn into_value<'a>(self) -> Value<'a> {
+        match self {}
     }
 }
 
