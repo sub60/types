@@ -15,10 +15,9 @@ use crate::{AnyResourceId, Resource, ResourceId, ResourceKind};
     serde::Deserialize,
     schemars::JsonSchema,
 )]
-#[serde(try_from = "PermissionRepr")]
+#[serde(try_from = "PermissionRepr", into = "PermissionRepr")]
 pub struct Permission {
-    action: Action,
-    resource: ResourceKind,
+    operation: Operation,
     within: AnyResourceId,
 }
 
@@ -68,11 +67,49 @@ pub enum Action {
     Delete,
 }
 
+/// An action on a kind of resource.
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct Operation {
+    pub action: Action,
+    pub resource: ResourceKind,
+}
+
+/// A set of [`Operation`]s, matched by their action and kind of resource.
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct OperationPattern {
+    /// The action, or `None` for any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
+    /// The kind of resource, or `None` for any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<ResourceKind>,
+}
+
 /// A slot of a [`PermissionPatternBuilder`] that hasn't been set.
 #[derive(Debug, Copy, Clone)]
 pub struct Unset;
 
-#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "Permission")]
 struct PermissionRepr {
     action: Action,
@@ -115,10 +152,6 @@ pub trait BuilderResourceSlot {
 }
 
 impl Permission {
-    pub const fn action(self) -> Action {
-        self.action
-    }
-
     /// Returns the permission to do `action` on `within`'s descendants of type
     /// `R`.
     ///
@@ -140,22 +173,27 @@ impl Permission {
             within.into()
         }
 
-        Self { action, resource: R::KIND, within: check::<R, _>(within) }
+        Self {
+            operation: Operation { action, resource: R::KIND },
+            within: check::<R, _>(within),
+        }
     }
 
-    pub const fn resource(self) -> ResourceKind {
-        self.resource
+    pub const fn operation(self) -> Operation {
+        self.operation
     }
 
     pub fn try_new(
-        action: Action,
-        resource: ResourceKind,
+        operation: Operation,
         within: AnyResourceId,
     ) -> Result<Self, ResourceNotWithinError> {
-        if within.kind().is_ancestor_of(resource) {
-            Ok(Self { action, resource, within })
+        if within.kind().is_ancestor_of(operation.resource) {
+            Ok(Self { operation, within })
         } else {
-            Err(ResourceNotWithinError { resource, within: within.kind() })
+            Err(ResourceNotWithinError {
+                resource: operation.resource,
+                within: within.kind(),
+            })
         }
     }
 
@@ -282,6 +320,19 @@ impl Action {
     }
 }
 
+impl OperationPattern {
+    /// Every action on every resource.
+    pub const ALL: Self = Self { action: None, resource: None };
+
+    /// Returns whether the pattern matches the given operation.
+    pub fn matches(self, operation: Operation) -> bool {
+        self.action.is_none_or(|action| action == operation.action)
+            && self
+                .resource
+                .is_none_or(|resource| resource == operation.resource)
+    }
+}
+
 impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -290,13 +341,23 @@ impl fmt::Display for Action {
 
 impl From<Permission> for PermissionPattern {
     fn from(permission: Permission) -> Self {
-        let Permission { action, resource, within } = permission;
+        let Permission { operation: Operation { action, resource }, within } =
+            permission;
 
         Self {
             action: Some(action),
             resource: Some(resource),
             within: Some(within),
         }
+    }
+}
+
+impl From<Permission> for PermissionRepr {
+    fn from(permission: Permission) -> Self {
+        let Permission { operation: Operation { action, resource }, within } =
+            permission;
+
+        Self { action, resource, within }
     }
 }
 
@@ -316,7 +377,7 @@ impl TryFrom<PermissionRepr> for Permission {
 
     fn try_from(repr: PermissionRepr) -> Result<Self, Self::Error> {
         let PermissionRepr { action, resource, within } = repr;
-        Self::try_new(action, resource, within)
+        Self::try_new(Operation { action, resource }, within)
     }
 }
 
@@ -385,17 +446,16 @@ mod tests {
     fn permission_within_a_resource_that_cant_hold_it_is_refused() {
         let account_id = AnyResourceId::from(AccountId::new([0; _]));
 
-        assert!(
-            Permission::try_new(
-                Action::List,
-                ResourceKind::Invoice,
-                account_id
-            )
-            .is_ok()
-        );
+        let list_invoices =
+            Operation { action: Action::List, resource: ResourceKind::Invoice };
+
+        assert!(Permission::try_new(list_invoices, account_id).is_ok());
+
+        let read_users =
+            Operation { action: Action::Read, resource: ResourceKind::User };
 
         assert_eq!(
-            Permission::try_new(Action::Read, ResourceKind::User, account_id),
+            Permission::try_new(read_users, account_id),
             Err(ResourceNotWithinError {
                 resource: ResourceKind::User,
                 within: ResourceKind::Account,

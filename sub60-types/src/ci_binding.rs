@@ -1,6 +1,6 @@
 use crate::{
     CacheId,
-    Permission,
+    Operation,
     Principal,
     Resource,
     ResourceId,
@@ -24,7 +24,7 @@ pub struct CiBinding {
     pub id: CiBindingId,
     pub parent_id: CacheId,
     pub jobs: CiJobs,
-    pub permissions: Vec<Permission>,
+    pub permissions: Vec<Operation>,
     pub created_by: Principal,
     pub created_at: Timestamp,
 }

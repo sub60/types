@@ -47,7 +47,7 @@ mod timestamp;
 mod token;
 mod user;
 
-pub use access::{Access, BlockedAccessError, BlockedPattern};
+pub use access::Access;
 pub use account::{Account, AccountId, AccountKind, AccountSummary};
 pub use account_name::{AccountName, AccountNameFromStrError};
 pub use anyone::{Anyone, AnyoneId};
@@ -82,6 +82,8 @@ pub use permission::{
     Action,
     ActionFromStrError,
     BuilderResourceSlot,
+    Operation,
+    OperationPattern,
     Permission,
     PermissionPattern,
     PermissionPatternBuilder,
