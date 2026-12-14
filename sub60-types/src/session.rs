@@ -20,8 +20,6 @@ pub struct Session {
     /// A recent time the session authenticated a request, or `None` if it
     /// never has.
     pub recently_used_at: Option<Timestamp>,
-    /// Whether the session is the one the request is authenticated with.
-    pub current: bool,
 }
 
 impl Resource for Session {
