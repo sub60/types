@@ -45,6 +45,7 @@ pub mod status;
 mod terms;
 mod timestamp;
 mod token;
+mod unique;
 mod user;
 
 pub use access::Access;
@@ -120,4 +121,5 @@ pub use sub60_types_macros::{Alternatives, Statuses};
 pub use terms::{CachesTerms, Charges, PaymentTerms, Terms};
 pub use timestamp::Timestamp;
 pub use token::{Token, TokenId, TokenOwner};
+pub use unique::{RepeatedElement, Unique};
 pub use user::{User, UserId};
