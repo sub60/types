@@ -23,13 +23,6 @@ pub struct BoundedVecTooLong {
     pub len: usize,
 }
 
-impl<T, const MAX: usize> BoundedVec<T, MAX> {
-    #[inline]
-    pub fn into_inner(self) -> Vec<T> {
-        self.0
-    }
-}
-
 impl<T, const MAX: usize> Default for BoundedVec<T, MAX> {
     #[inline]
     fn default() -> Self {
@@ -43,6 +36,13 @@ impl<T, const MAX: usize> Deref for BoundedVec<T, MAX> {
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.0
+    }
+}
+
+impl<T, const MAX: usize> From<BoundedVec<T, MAX>> for Vec<T> {
+    #[inline]
+    fn from(vec: BoundedVec<T, MAX>) -> Self {
+        vec.0
     }
 }
 

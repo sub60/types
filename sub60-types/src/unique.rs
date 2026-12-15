@@ -42,6 +42,13 @@ where
     }
 }
 
+impl<T, C: Into<Self>> From<Unique<C>> for Vec<T> {
+    #[inline]
+    fn from(unique: Unique<C>) -> Self {
+        unique.0.into()
+    }
+}
+
 impl<C: IntoIterator> IntoIterator for Unique<C> {
     type Item = C::Item;
     type IntoIter = C::IntoIter;
