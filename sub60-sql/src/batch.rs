@@ -1,4 +1,5 @@
-use core::iter::{self, Chain, Once};
+use core::iter::{self, Chain, Flatten, Once};
+use core::option;
 
 use crate::{Fetch, FetchError, Query, Row, Schema, Statement, ValueRef};
 
@@ -104,6 +105,24 @@ impl<B: Batch, T, F: FnOnce(B::Output) -> T> Batch for Map<B, F> {
     }
 }
 
+impl<B: Batch> Batch for Option<B> {
+    type Output = Option<B::Output>;
+    type Schema = B::Schema;
+    type Statements<'s>
+        = Flatten<option::IntoIter<B::Statements<'s>>>
+    where
+        Self: 's;
+    type Decoder = Option<B::Decoder>;
+
+    fn split<'s>(self) -> (Self::Statements<'s>, Self::Decoder)
+    where
+        Self: 's,
+    {
+        let (statements, decoder) = self.map(Batch::split).unzip();
+        (statements.into_iter().flatten(), decoder)
+    }
+}
+
 impl<F: Fetch> Decoder for F {
     type Output = F::Output;
 
@@ -128,6 +147,17 @@ impl<F: Fetch> Decoder for F {
 
             Some(row)
         }))
+    }
+}
+
+impl<D: Decoder> Decoder for Option<D> {
+    type Output = Option<D::Output>;
+
+    fn decode<R: ResultSets>(
+        self,
+        result_sets: &mut R,
+    ) -> Result<Self::Output, R::Error> {
+        self.map(|decoder| decoder.decode(result_sets)).transpose()
     }
 }
 
@@ -215,8 +245,8 @@ impl_batch_for_tuple!(A, B, C, D, E, F, G, H);
 #[cfg(all(test, feature = "sqlite-in-memory"))]
 mod tests {
     use super::*;
-    use crate::Schema;
     use crate::sqlite::{InMemorySqlite, InMemorySqliteError, Sqlite};
+    use crate::{Execute, Schema};
 
     const SCHEMA: &str = "
         CREATE TABLE users (
@@ -247,6 +277,27 @@ mod tests {
         assert_eq!(
             db.run_sync((insert, select)).unwrap(),
             ((), "john".to_owned()),
+        );
+    }
+
+    #[test]
+    fn optional_batch_runs_only_if_it_is_some() {
+        let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+        let insert_john = Statement::new(
+            &["INSERT INTO users (id, name) VALUES (1, 'john')"],
+            (),
+        )
+        .execute();
+
+        let insert_mike: Option<Query<'_, Users, Execute>> = None;
+
+        let names =
+            Statement::new(&["SELECT name FROM users"], ()).all::<String>();
+
+        assert_eq!(
+            db.run_sync((Some(insert_john), insert_mike, names)).unwrap(),
+            (Some(()), None, vec!["john".to_owned()]),
         );
     }
 
