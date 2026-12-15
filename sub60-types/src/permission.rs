@@ -34,8 +34,7 @@ pub struct Permission {
 )]
 #[serde(try_from = "PermissionPatternRepr", into = "PermissionPatternRepr")]
 pub struct PermissionPattern {
-    action: Option<Action>,
-    resource: Option<ResourceKind>,
+    operations: OperationPattern,
     within: Option<AnyResourceId>,
 }
 
@@ -214,12 +213,8 @@ impl Permission {
 
 impl PermissionPattern {
     /// Every action on every resource.
-    pub const ALL: Self = Self { action: None, resource: None, within: None };
-
-    /// Returns the action, or `None` for any.
-    pub const fn action(self) -> Option<Action> {
-        self.action
-    }
+    pub const ALL: Self =
+        Self { operations: OperationPattern::ALL, within: None };
 
     /// Returns a builder for a pattern that starts out as [`ALL`](Self::ALL).
     pub const fn builder() -> PermissionPatternBuilder {
@@ -230,17 +225,15 @@ impl PermissionPattern {
         }
     }
 
-    /// Returns the resource, or `None` for any.
-    pub const fn resource(self) -> Option<ResourceKind> {
-        self.resource
+    pub const fn operations(self) -> OperationPattern {
+        self.operations
     }
 
     pub fn try_new(
-        action: Option<Action>,
-        resource: Option<ResourceKind>,
+        operations: OperationPattern,
         within: Option<AnyResourceId>,
     ) -> Result<Self, ResourceNotWithinError> {
-        if let (Some(resource), Some(within)) = (resource, within)
+        if let (Some(resource), Some(within)) = (operations.resource, within)
             && !within.kind().is_ancestor_of(resource)
         {
             return Err(ResourceNotWithinError {
@@ -249,7 +242,7 @@ impl PermissionPattern {
             });
         }
 
-        Ok(Self { action, resource, within })
+        Ok(Self { operations, within })
     }
 
     /// Returns the resource whose subtree the pattern is limited to, or `None`
@@ -307,8 +300,10 @@ impl<R: BuilderResourceSlot, W: BuilderResourceSlot>
         }
 
         PermissionPattern {
-            action: self.action,
-            resource: R::KIND,
+            operations: OperationPattern {
+                action: self.action,
+                resource: R::KIND,
+            },
             within: self.within,
         }
     }
@@ -333,6 +328,22 @@ impl OperationPattern {
     /// Every action on every resource.
     pub const ALL: Self = Self { action: None, resource: None };
 
+    /// Returns the pattern matching the operations that both patterns match,
+    /// or `None` if there are none.
+    pub fn intersection(self, other: Self) -> Option<Self> {
+        let action = match (self.action, other.action) {
+            (Some(action), Some(other)) if action != other => return None,
+            (action, other) => action.or(other),
+        };
+
+        let resource = match (self.resource, other.resource) {
+            (Some(resource), Some(other)) if resource != other => return None,
+            (resource, other) => resource.or(other),
+        };
+
+        Some(Self { action, resource })
+    }
+
     /// Returns whether the pattern matches the given operation.
     pub fn matches(self, operation: Operation) -> bool {
         self.action.is_none_or(|action| action == operation.action)
@@ -354,8 +365,10 @@ impl From<Permission> for PermissionPattern {
             permission;
 
         Self {
-            action: Some(action),
-            resource: Some(resource),
+            operations: OperationPattern {
+                action: Some(action),
+                resource: Some(resource),
+            },
             within: Some(within),
         }
     }
@@ -376,7 +389,10 @@ impl From<PermissionPattern> for PermissionPatternRepr {
             return Self::All;
         }
 
-        let PermissionPattern { action, resource, within } = pattern;
+        let PermissionPattern {
+            operations: OperationPattern { action, resource },
+            within,
+        } = pattern;
         Self::Narrowed { action, resource, within }
     }
 }
@@ -396,7 +412,7 @@ impl TryFrom<PermissionPatternRepr> for PermissionPattern {
     fn try_from(repr: PermissionPatternRepr) -> Result<Self, Self::Error> {
         match repr {
             PermissionPatternRepr::Narrowed { action, resource, within } => {
-                Self::try_new(action, resource, within)
+                Self::try_new(OperationPattern { action, resource }, within)
             },
             PermissionPatternRepr::All => Ok(Self::ALL),
         }
