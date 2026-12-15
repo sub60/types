@@ -114,6 +114,33 @@ impl ResourceKind {
         Self::User,
     ];
 
+    const NUM_WITH_IDS: usize = {
+        let mut num = 0;
+        let mut idx = 0;
+        while idx < Self::ALL.len() {
+            if Self::ALL[idx].has_ids() {
+                num += 1;
+            }
+            idx += 1;
+        }
+        num
+    };
+
+    /// Every kind of resource that has IDs.
+    const WITH_IDS: [Self; Self::NUM_WITH_IDS] = {
+        let mut kinds = [Self::User; Self::NUM_WITH_IDS];
+        let mut num = 0;
+        let mut idx = 0;
+        while idx < Self::ALL.len() {
+            if Self::ALL[idx].has_ids() {
+                kinds[num] = Self::ALL[idx];
+                num += 1;
+            }
+            idx += 1;
+        }
+        kinds
+    };
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Access => "access",
@@ -132,6 +159,11 @@ impl ResourceKind {
             Self::Token => "token",
             Self::User => "user",
         }
+    }
+
+    /// Returns whether resources of this kind have IDs.
+    pub const fn has_ids(self) -> bool {
+        !matches!(self, Self::Access | Self::Billing | Self::StorePath)
     }
 
     /// Returns whether a resource of kind `self` can be an ancestor of one of
@@ -169,20 +201,7 @@ impl ResourceKind {
             Self::CiBinding | Self::StorePath => &[Self::Cache],
             Self::Identity | Self::Session => &[Self::User],
             Self::Token => &[Self::Account, Self::Robot],
-            Self::Access => &[
-                Self::Account,
-                Self::Anyone,
-                Self::Cache,
-                Self::CiBinding,
-                Self::CiJob,
-                Self::Identity,
-                Self::Invoice,
-                Self::PaymentMethod,
-                Self::Robot,
-                Self::Session,
-                Self::Token,
-                Self::User,
-            ],
+            Self::Access => &Self::WITH_IDS,
         }
     }
 
@@ -218,8 +237,15 @@ impl<R: Resource> ResourceId<R> {
         Self::new(random)
     }
 
+    /// Creates a new [`ResourceId`] from the given random bytes.
+    ///
+    /// Note that this won't compile if resources of kind
+    /// [`R::KIND`](Resource::KIND) don't have IDs.
     #[inline]
     pub const fn new(random: [u8; 15]) -> Self {
+        const {
+            assert!(R::KIND.has_ids(), "resources of that kind don't have IDs");
+        }
         Self(random, PhantomData)
     }
 
@@ -238,8 +264,8 @@ impl AnyResourceId {
     ) -> Result<Self, ResourceIdFromBytesError> {
         let [kind_repr, random @ ..] = bytes;
         match ResourceKind::from_repr(kind_repr) {
-            Some(kind) => Ok(Self { kind, random }),
-            None => Err(ResourceIdFromBytesError),
+            Some(kind) if kind.has_ids() => Ok(Self { kind, random }),
+            _ => Err(ResourceIdFromBytesError),
         }
     }
 
@@ -312,7 +338,10 @@ impl FromStr for AnyResourceId {
     type Err = ResourceIdFromStrError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        parse_id(s).map(|(kind, random)| Self { kind, random })
+        match parse_id(s)? {
+            (kind, random) if kind.has_ids() => Ok(Self { kind, random }),
+            _ => Err(ResourceIdFromStrError),
+        }
     }
 }
 
@@ -566,5 +595,19 @@ mod tests {
             UserId::from_bytes(any.to_bytes()),
             Err(ResourceIdFromBytesError)
         );
+    }
+
+    #[test]
+    fn any_resource_id_of_a_kind_without_ids_is_refused() {
+        let mut bytes = AccountId::new(*b"0123456789abcde").to_bytes();
+        bytes[0] = ResourceKind::Billing as u8;
+        assert_eq!(
+            AnyResourceId::from_bytes(bytes),
+            Err(ResourceIdFromBytesError)
+        );
+
+        let mut text = AccountId::new(*b"0123456789abcde").to_string();
+        text.replace_range(..1, "D");
+        assert_eq!(text.parse::<AnyResourceId>(), Err(ResourceIdFromStrError));
     }
 }

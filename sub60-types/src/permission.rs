@@ -152,6 +152,15 @@ pub trait BuilderResourceSlot {
 }
 
 impl Permission {
+    /// Returns the permission to do `action` on the access that principals have
+    /// to `resource`.
+    pub const fn access(action: Action, resource: AnyResourceId) -> Self {
+        Self {
+            operation: Operation { action, resource: ResourceKind::Access },
+            within: resource,
+        }
+    }
+
     /// Returns the permission to do `action` on `within`'s descendants of type
     /// `R`.
     ///
