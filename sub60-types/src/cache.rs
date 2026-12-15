@@ -1,5 +1,6 @@
 use crate::{
     AccountId,
+    Addressable,
     CacheName,
     Resource,
     ResourceId,
@@ -68,4 +69,10 @@ pub struct CacheUsage {
 
 impl Resource for Cache {
     const KIND: ResourceKind = ResourceKind::Cache;
+}
+
+impl Addressable for Cache {
+    fn id(&self) -> CacheId {
+        self.id
+    }
 }

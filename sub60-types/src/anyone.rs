@@ -1,4 +1,4 @@
-use crate::{Resource, ResourceId, ResourceKind};
+use crate::{Addressable, Resource, ResourceId, ResourceKind};
 
 pub type AnyoneId = ResourceId<Anyone>;
 
@@ -11,4 +11,10 @@ impl Anyone {
 
 impl Resource for Anyone {
     const KIND: ResourceKind = ResourceKind::Anyone;
+}
+
+impl Addressable for Anyone {
+    fn id(&self) -> AnyoneId {
+        Self::ID
+    }
 }

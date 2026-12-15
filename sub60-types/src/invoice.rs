@@ -3,6 +3,7 @@ use core::str::FromStr;
 
 use crate::{
     AccountId,
+    Addressable,
     Money,
     PaidPlan,
     PaymentMethodKind,
@@ -131,6 +132,12 @@ impl FromStr for InvoiceReason {
 
 impl Resource for Invoice {
     const KIND: ResourceKind = ResourceKind::Invoice;
+}
+
+impl Addressable for Invoice {
+    fn id(&self) -> InvoiceId {
+        self.id
+    }
 }
 
 impl core::error::Error for InvoiceReasonFromStrError {}

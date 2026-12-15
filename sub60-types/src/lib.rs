@@ -98,6 +98,7 @@ pub use plans::{
 };
 pub use principal::Principal;
 pub use resource::{
+    Addressable,
     AnyResourceId,
     Resource,
     ResourceId,

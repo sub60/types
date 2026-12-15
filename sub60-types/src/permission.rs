@@ -2,7 +2,7 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::str::FromStr;
 
-use crate::{AnyResourceId, Resource, ResourceId, ResourceKind};
+use crate::{Addressable, AnyResourceId, Resource, ResourceId, ResourceKind};
 
 #[derive(
     Debug,
@@ -168,9 +168,9 @@ impl Permission {
     /// [`R::KIND`](Resource::KIND).
     pub fn new<R: Resource>(
         action: Action,
-        within: ResourceId<impl Resource>,
+        within: ResourceId<impl Addressable>,
     ) -> Self {
-        fn check<R: Resource, W: Resource>(
+        fn check<R: Resource, W: Addressable>(
             within: ResourceId<W>,
         ) -> AnyResourceId {
             const {
@@ -277,7 +277,7 @@ impl<W> PermissionPatternBuilder<Unset, W> {
 }
 
 impl<R> PermissionPatternBuilder<R, Unset> {
-    pub fn within<W: Resource>(
+    pub fn within<W: Addressable>(
         self,
         within: ResourceId<W>,
     ) -> PermissionPatternBuilder<R, W> {

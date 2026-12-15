@@ -1,7 +1,14 @@
 use core::fmt;
 use core::str::FromStr;
 
-use crate::{CommitSha, Resource, ResourceId, ResourceKind, Timestamp};
+use crate::{
+    Addressable,
+    CommitSha,
+    Resource,
+    ResourceId,
+    ResourceKind,
+    Timestamp,
+};
 
 pub type CiJobId = ResourceId<CiJob>;
 
@@ -106,6 +113,12 @@ impl FromStr for HostSoftware {
 
 impl Resource for CiJob {
     const KIND: ResourceKind = ResourceKind::CiJob;
+}
+
+impl Addressable for CiJob {
+    fn id(&self) -> CiJobId {
+        self.id
+    }
 }
 
 impl core::error::Error for HostSoftwareFromStrError {}

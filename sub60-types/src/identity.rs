@@ -1,4 +1,11 @@
-use crate::{Resource, ResourceId, ResourceKind, Timestamp, UserId};
+use crate::{
+    Addressable,
+    Resource,
+    ResourceId,
+    ResourceKind,
+    Timestamp,
+    UserId,
+};
 
 pub type IdentityId = ResourceId<Identity>;
 
@@ -26,4 +33,10 @@ pub struct Identity {
 
 impl Resource for Identity {
     const KIND: ResourceKind = ResourceKind::Identity;
+}
+
+impl Addressable for Identity {
+    fn id(&self) -> IdentityId {
+        self.id
+    }
 }

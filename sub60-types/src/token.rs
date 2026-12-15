@@ -3,6 +3,7 @@ use core::str::FromStr;
 
 use crate::{
     AccountId,
+    Addressable,
     AnyResourceId,
     Expiration,
     PermissionPattern,
@@ -60,6 +61,12 @@ pub enum TokenOwner {
 
 impl Resource for Token {
     const KIND: ResourceKind = ResourceKind::Token;
+}
+
+impl Addressable for Token {
+    fn id(&self) -> TokenId {
+        self.id
+    }
 }
 
 impl fmt::Debug for TokenOwner {

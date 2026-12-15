@@ -1,4 +1,4 @@
-use crate::{AccountId, Resource, ResourceId, ResourceKind};
+use crate::{AccountId, Addressable, Resource, ResourceId, ResourceKind};
 
 pub type PaymentMethodId = ResourceId<PaymentMethod>;
 
@@ -41,4 +41,10 @@ pub enum PaymentMethodKind {
 
 impl Resource for PaymentMethod {
     const KIND: ResourceKind = ResourceKind::PaymentMethod;
+}
+
+impl Addressable for PaymentMethod {
+    fn id(&self) -> PaymentMethodId {
+        self.id
+    }
 }

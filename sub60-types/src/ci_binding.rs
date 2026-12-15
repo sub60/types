@@ -1,4 +1,5 @@
 use crate::{
+    Addressable,
     CacheId,
     Operation,
     Principal,
@@ -53,4 +54,10 @@ pub enum CiJobs {
 
 impl Resource for CiBinding {
     const KIND: ResourceKind = ResourceKind::CiBinding;
+}
+
+impl Addressable for CiBinding {
+    fn id(&self) -> CiBindingId {
+        self.id
+    }
 }

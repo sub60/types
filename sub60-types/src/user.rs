@@ -1,4 +1,4 @@
-use crate::{AccountSummary, Resource, ResourceId, ResourceKind};
+use crate::{AccountSummary, Addressable, Resource, ResourceId, ResourceKind};
 
 pub type UserId = ResourceId<User>;
 
@@ -19,4 +19,10 @@ pub struct User {
 
 impl Resource for User {
     const KIND: ResourceKind = ResourceKind::User;
+}
+
+impl Addressable for User {
+    fn id(&self) -> UserId {
+        self.id
+    }
 }

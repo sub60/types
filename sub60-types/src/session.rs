@@ -1,4 +1,11 @@
-use crate::{Resource, ResourceId, ResourceKind, Timestamp, UserId};
+use crate::{
+    Addressable,
+    Resource,
+    ResourceId,
+    ResourceKind,
+    Timestamp,
+    UserId,
+};
 
 pub type SessionId = ResourceId<Session>;
 
@@ -24,4 +31,10 @@ pub struct Session {
 
 impl Resource for Session {
     const KIND: ResourceKind = ResourceKind::Session;
+}
+
+impl Addressable for Session {
+    fn id(&self) -> SessionId {
+        self.id
+    }
 }

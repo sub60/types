@@ -3,6 +3,21 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::str::FromStr;
 
+use crate::{
+    Account,
+    Anyone,
+    Cache,
+    CiBinding,
+    CiJob,
+    Identity,
+    Invoice,
+    PaymentMethod,
+    Robot,
+    Session,
+    Token,
+    User,
+};
+
 const BASE62_ALPHABET: &[u8; 62] =
     b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
@@ -10,6 +25,11 @@ const NUM_DIGITS_AFTER_KIND: usize = 21;
 
 pub trait Resource {
     const KIND: ResourceKind;
+}
+
+/// A [`Resource`] that has an ID.
+pub trait Addressable: Resource + Sized {
+    fn id(&self) -> ResourceId<Self>;
 }
 
 #[derive(
@@ -54,7 +74,7 @@ pub enum ResourceKind {
     serde_with::SerializeDisplay,
     serde_with::DeserializeFromStr,
 )]
-pub struct ResourceId<R: Resource>([u8; 15], PhantomData<fn() -> R>);
+pub struct ResourceId<R: Addressable>([u8; 15], PhantomData<fn() -> R>);
 
 #[derive(
     Copy,
@@ -114,32 +134,21 @@ impl ResourceKind {
         Self::User,
     ];
 
-    const NUM_WITH_IDS: usize = {
-        let mut num = 0;
-        let mut idx = 0;
-        while idx < Self::ALL.len() {
-            if Self::ALL[idx].has_ids() {
-                num += 1;
-            }
-            idx += 1;
-        }
-        num
-    };
-
     /// Every kind of resource that has IDs.
-    const WITH_IDS: [Self; Self::NUM_WITH_IDS] = {
-        let mut kinds = [Self::User; Self::NUM_WITH_IDS];
-        let mut num = 0;
-        let mut idx = 0;
-        while idx < Self::ALL.len() {
-            if Self::ALL[idx].has_ids() {
-                kinds[num] = Self::ALL[idx];
-                num += 1;
-            }
-            idx += 1;
-        }
-        kinds
-    };
+    const WITH_IDS: [Self; 12] = [
+        kind_of::<Account>(),
+        kind_of::<Anyone>(),
+        kind_of::<Cache>(),
+        kind_of::<CiBinding>(),
+        kind_of::<CiJob>(),
+        kind_of::<Identity>(),
+        kind_of::<Invoice>(),
+        kind_of::<PaymentMethod>(),
+        kind_of::<Robot>(),
+        kind_of::<Session>(),
+        kind_of::<Token>(),
+        kind_of::<User>(),
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -163,7 +172,14 @@ impl ResourceKind {
 
     /// Returns whether resources of this kind have IDs.
     pub const fn has_ids(self) -> bool {
-        !matches!(self, Self::Access | Self::Billing | Self::StorePath)
+        let mut idx = 0;
+        while idx < Self::WITH_IDS.len() {
+            if Self::WITH_IDS[idx] as u8 == self as u8 {
+                return true;
+            }
+            idx += 1;
+        }
+        false
     }
 
     /// Returns whether a resource of kind `self` can be an ancestor of one of
@@ -217,7 +233,7 @@ impl ResourceKind {
     }
 }
 
-impl<R: Resource> ResourceId<R> {
+impl<R: Addressable> ResourceId<R> {
     #[inline]
     pub const fn from_bytes(
         bytes: [u8; 16],
@@ -238,11 +254,9 @@ impl<R: Resource> ResourceId<R> {
     }
 
     /// Creates a new [`ResourceId`] from the given random bytes.
-    ///
-    /// Note that this won't compile if resources of kind
-    /// [`R::KIND`](Resource::KIND) don't have IDs.
     #[inline]
     pub const fn new(random: [u8; 15]) -> Self {
+        // Makes sure at compile time that `R` is in `WITH_IDS`.
         const {
             assert!(R::KIND.has_ids(), "resources of that kind don't have IDs");
         }
@@ -282,7 +296,7 @@ impl AnyResourceId {
     }
 }
 
-impl<R: Resource> fmt::Debug for ResourceId<R> {
+impl<R: Addressable> fmt::Debug for ResourceId<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}Id({self})", R::KIND)
     }
@@ -300,7 +314,7 @@ impl fmt::Display for ResourceKind {
     }
 }
 
-impl<R: Resource> fmt::Display for ResourceId<R> {
+impl<R: Addressable> fmt::Display for ResourceId<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_id(R::KIND, &self.0, f)
     }
@@ -323,7 +337,7 @@ impl FromStr for ResourceKind {
     }
 }
 
-impl<R: Resource> FromStr for ResourceId<R> {
+impl<R: Addressable> FromStr for ResourceId<R> {
     type Err = ResourceIdFromStrError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -345,14 +359,14 @@ impl FromStr for AnyResourceId {
     }
 }
 
-impl<R: Resource> From<ResourceId<R>> for AnyResourceId {
+impl<R: Addressable> From<ResourceId<R>> for AnyResourceId {
     #[inline]
     fn from(id: ResourceId<R>) -> Self {
         Self { kind: R::KIND, random: id.0 }
     }
 }
 
-impl<R: Resource> TryFrom<AnyResourceId> for ResourceId<R> {
+impl<R: Addressable> TryFrom<AnyResourceId> for ResourceId<R> {
     type Error = ResourceIdKindMismatchError;
 
     #[inline]
@@ -365,7 +379,7 @@ impl<R: Resource> TryFrom<AnyResourceId> for ResourceId<R> {
     }
 }
 
-impl<R: Resource> schemars::JsonSchema for ResourceId<R> {
+impl<R: Addressable> schemars::JsonSchema for ResourceId<R> {
     fn schema_name() -> Cow<'static, str> {
         format!("{:?}Id", R::KIND).into()
     }
@@ -386,6 +400,10 @@ impl core::error::Error for ResourceIdFromBytesError {}
 impl core::error::Error for ResourceIdFromStrError {}
 
 impl core::error::Error for ResourceIdKindMismatchError {}
+
+const fn kind_of<R: Addressable>() -> ResourceKind {
+    R::KIND
+}
 
 fn write_id(
     kind: ResourceKind,
@@ -463,7 +481,7 @@ impl sub60_sql::Decode for ResourceKind {
 }
 
 #[cfg(feature = "sql")]
-impl<R: Resource> sub60_sql::Encode for ResourceId<R> {
+impl<R: Addressable> sub60_sql::Encode for ResourceId<R> {
     type Sql<'a>
         = [u8; 16]
     where
@@ -475,7 +493,7 @@ impl<R: Resource> sub60_sql::Encode for ResourceId<R> {
 }
 
 #[cfg(feature = "sql")]
-impl<R: Resource> sub60_sql::Decode for ResourceId<R> {
+impl<R: Addressable> sub60_sql::Decode for ResourceId<R> {
     type Sql<'r> = &'r [u8; 16];
 
     fn decode(bytes: &[u8; 16]) -> Result<Self, sub60_sql::DecodeError> {

@@ -1,5 +1,6 @@
 use crate::{
     AccountId,
+    Addressable,
     Principal,
     Resource,
     ResourceId,
@@ -28,4 +29,10 @@ pub struct Robot {
 
 impl Resource for Robot {
     const KIND: ResourceKind = ResourceKind::Robot;
+}
+
+impl Addressable for Robot {
+    fn id(&self) -> RobotId {
+        self.id
+    }
 }
