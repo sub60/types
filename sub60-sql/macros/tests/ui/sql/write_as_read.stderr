@@ -17,7 +17,7 @@ note: the method call chain might not have had the expected associated types
 23 | |         WITH john AS (SELECT id, name FROM users WHERE name = "john")
 24 | |         INSERT INTO users (id, name) SELECT id + 1, name FROM john
 25 | |     )
-   | |_____- this expression has type `Statement<'_, Users, Unchecked, Write>`
+   | |_____- this expression has type `Statement<'_, Users, Nil, Write>`
 26 |       .execute()
    |        ^^^^^^^^^ `Batch::Effect` is `Write` here
 

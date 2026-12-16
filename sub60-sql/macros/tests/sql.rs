@@ -772,6 +772,38 @@ fn inserts_and_updates_have_types() {
 }
 
 #[test]
+fn writes_after_a_cte_have_types() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let name = "john";
+
+    let insert = sql!(
+        WITH ids AS (SELECT 1 AS id UNION ALL SELECT 2)
+        INSERT INTO users (id, name) SELECT id, {name} FROM ids
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    let rename = sql!(
+        WITH last AS (SELECT max(id) AS id FROM users)
+        UPDATE users SET name = {"jack"} WHERE id = (SELECT id FROM last)
+    )
+    .execute();
+
+    db.run_sync(rename).unwrap();
+
+    let delete = sql!(
+        WITH jacks AS (SELECT id FROM users WHERE name = "jack")
+        DELETE FROM users WHERE id IN (SELECT id FROM jacks)
+        RETURNING id, name
+    )
+    .one();
+
+    assert_eq!(db.run_sync(delete).unwrap(), (2, String::from("jack")));
+}
+
+#[test]
 #[expect(clippy::too_many_lines)]
 fn outer_joins_make_columns_nullable() {
     let db = InMemorySqlite::new::<Users>(SCHEMA);

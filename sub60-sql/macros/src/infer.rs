@@ -20,7 +20,8 @@ pub(crate) fn infer(sql: &str) -> Result<Inference, ParserError> {
 
     let mut inference = Inference::default();
 
-    inference.statement(&statement);
+    inference.reads_only = reads_only(&statement);
+    inference.outputs = inference.statement(&statement);
 
     Ok(inference)
 }
@@ -304,7 +305,7 @@ impl Inference {
         });
     }
 
-    fn delete(&mut self, delete: &ast::Delete) {
+    fn delete(&mut self, delete: &ast::Delete) -> Vec<Output> {
         let (ast::FromTable::WithFromKeyword(tables)
         | ast::FromTable::WithoutKeyword(tables)) = &delete.from;
 
@@ -320,7 +321,7 @@ impl Inference {
 
         let returning = delete.returning.as_deref().unwrap_or(&[]);
         self.projection(returning, &scope);
-        self.outputs = Some(self.outputs_of(returning, &scope));
+        self.outputs_of(returning, &scope)
     }
 
     #[expect(clippy::too_many_lines)]
@@ -530,9 +531,11 @@ impl Inference {
     }
 
     #[expect(clippy::too_many_lines)]
-    fn insert(&mut self, insert: &ast::Insert) {
-        let ast::TableObject::TableName(name) = &insert.table else { return };
-        let Some(table) = last_ident(name) else { return };
+    fn insert(&mut self, insert: &ast::Insert) -> Option<Vec<Output>> {
+        let ast::TableObject::TableName(name) = &insert.table else {
+            return None;
+        };
+        let table = last_ident(name)?;
         let table_location = name.span().start;
 
         let mut scope = Scope::new(None);
@@ -648,7 +651,7 @@ impl Inference {
 
         let returning = insert.returning.as_deref().unwrap_or(&[]);
         self.projection(returning, &scope);
-        self.outputs = Some(self.outputs_of(returning, &scope));
+        Some(self.outputs_of(returning, &scope))
     }
 
     /// Returns the output column of each item of a `SELECT` or `RETURNING`
@@ -836,21 +839,26 @@ impl Inference {
                 self.set_expr(right, outer);
                 (None, outputs)
             },
+            // A write after a `WITH` parses as a query whose body is the
+            // write. The write is walked here so that it sees the CTEs.
+            ast::SetExpr::Insert(statement)
+            | ast::SetExpr::Update(statement)
+            | ast::SetExpr::Delete(statement) => {
+                (None, self.statement(statement))
+            },
             _ => (None, None),
         }
     }
 
-    fn statement(&mut self, statement: &ast::Statement) {
-        self.reads_only = reads_only(statement);
-
+    /// Walks a statement and returns its output columns, if the macro knows
+    /// them.
+    fn statement(&mut self, statement: &ast::Statement) -> Option<Vec<Output>> {
         match statement {
-            ast::Statement::Query(query) => {
-                self.outputs = self.query(query, None);
-            },
+            ast::Statement::Query(query) => self.query(query, None),
             ast::Statement::Insert(insert) => self.insert(insert),
-            ast::Statement::Update(update) => self.update(update),
-            ast::Statement::Delete(delete) => self.delete(delete),
-            _ => {},
+            ast::Statement::Update(update) => Some(self.update(update)),
+            ast::Statement::Delete(delete) => Some(self.delete(delete)),
+            _ => None,
         }
     }
 
@@ -1227,7 +1235,7 @@ impl Inference {
         }
     }
 
-    fn update(&mut self, update: &ast::Update) {
+    fn update(&mut self, update: &ast::Update) -> Vec<Output> {
         let mut scope = Scope::new(None);
 
         self.tables(&update.table, &mut scope.tables, None);
@@ -1261,7 +1269,7 @@ impl Inference {
 
         let returning = update.returning.as_deref().unwrap_or(&[]);
         self.projection(returning, &scope);
-        self.outputs = Some(self.outputs_of(returning, &scope));
+        self.outputs_of(returning, &scope)
     }
 }
 
