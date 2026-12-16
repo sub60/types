@@ -1,4 +1,4 @@
-error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<'_, _, All<i64>>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>` isn't a single statement with effect `sub60_sql::Read`
+error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<_, All<i64>, sub60_sql::Read, ()>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>` isn't a single statement with effect `sub60_sql::Read`
   --> tests/ui/sql/cte_bind_mapped.rs:17:13
    |
 16 |           WITH n (id) AS ({
@@ -8,16 +8,21 @@ error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<'_, _, All<i64>>, {closu
 18 | |         })
    | |_________- required by a bound introduced by this call
    |
-   = help: the trait `Query` is not implemented for `sub60_sql::Map<sub60_sql::query::Fetched<'_, _, All<i64>>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>`
-help: the trait `Query<E>` is implemented for `sub60_sql::query::Fetched<'_, S, F, E>`
+   = help: the trait `Query` is not implemented for `sub60_sql::Map<sub60_sql::query::Fetched<_, All<i64>, sub60_sql::Read, ()>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>`
+help: the trait `Query<E>` is implemented for `sub60_sql::query::Fetched<S, F, E, P>`
   --> $WORKSPACE/sub60-sql/src/query.rs
    |
-   | impl<S: Schema, F: Fetch, E: Effect> Query<E> for Fetched<'_, S, F, E> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | / impl<S, F, E, P> Query<E> for Fetched<S, F, E, P>
+   | | where
+   | |     S: Schema,
+   | |     F: Fetch,
+   | |     E: Effect,
+   | |     P: Params,
+   | |______________^
 note: required by a bound in `sub60_sql::typing::split_query`
   --> $WORKSPACE/sub60-sql/src/typing.rs
    |
-   | pub fn split_query<'b, S, T, Q>(
+   | pub fn split_query<S, T, P, Q>(
 ...
-   |     Q: Query<Schema = S, Columns = T> + 'b,
-   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `split_query`
+   |     Q: Query<Schema = S, Columns = T, Params = P>,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `split_query`

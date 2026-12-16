@@ -1,7 +1,8 @@
 use core::iter::{self, Chain, Flatten, Once};
 use core::option;
 
-use crate::query::{Fetched, RawStatement};
+use crate::params::Params;
+use crate::query::{BoxedStatement, Fetched};
 use crate::{Fetch, FetchError, Row, Schema, ValueRef};
 
 /// A trait for queries that run together in one transaction.
@@ -13,7 +14,7 @@ pub trait Batch {
     /// The batch's effect on the database, either [`Read`] or [`Write`].
     type Effect: Effect;
 
-    type Statements<'s>: Iterator<Item = RawStatement<'s, Self::Schema>>
+    type Statements<'s>: Iterator<Item = BoxedStatement<'s, Self::Schema>>
     where
         Self: 's;
 
@@ -97,12 +98,12 @@ impl Effect for Write {
     type And<E: Effect> = Self;
 }
 
-impl<S: Schema, F: Fetch, E: Effect> Batch for Fetched<'_, S, F, E> {
+impl<S: Schema, F: Fetch, E: Effect, P: Params> Batch for Fetched<S, F, E, P> {
     type Output = F::Output;
     type Schema = S;
     type Effect = E;
     type Statements<'s>
-        = Once<RawStatement<'s, S>>
+        = Once<BoxedStatement<'s, S>>
     where
         Self: 's;
     type Decoder = F;
@@ -112,7 +113,7 @@ impl<S: Schema, F: Fetch, E: Effect> Batch for Fetched<'_, S, F, E> {
         Self: 's,
     {
         let (statement, fetch) = self.into_parts();
-        (iter::once(statement), fetch)
+        (iter::once(statement.erase()), fetch)
     }
 }
 
@@ -327,7 +328,7 @@ mod tests {
         )
         .execute();
 
-        let insert_mike: Option<Fetched<'_, Users, Execute, Write>> = None;
+        let insert_mike: Option<Fetched<Users, Execute, Write, ()>> = None;
 
         let names =
             Statement::new(&["SELECT name FROM users"], ()).all::<String>();

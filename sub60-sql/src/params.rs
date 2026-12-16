@@ -44,6 +44,16 @@ impl<T> FromIterator<T> for List<T> {
     }
 }
 
+impl<P: Params + ?Sized> Params for Box<P> {
+    fn each(&self, f: &mut dyn FnMut(&dyn Param)) {
+        (**self).each(f);
+    }
+
+    fn encode<'s>(&'s self, f: &mut dyn FnMut(Value<'s>)) {
+        (**self).encode(f);
+    }
+}
+
 impl Params for () {
     fn each(&self, _: &mut dyn FnMut(&dyn Param)) {}
 

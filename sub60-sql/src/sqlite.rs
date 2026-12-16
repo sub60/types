@@ -365,7 +365,7 @@ mod in_memory {
 
     use super::Sqlite;
     use crate::batch::{Decoder, ResultSets, Rows};
-    use crate::query::RawStatement;
+    use crate::query::BoxedStatement;
     use crate::{Batch, Database, Db, FetchError, Schema, Value, ValueRef};
 
     pub struct InMemorySqlite {
@@ -479,7 +479,7 @@ mod in_memory {
     impl<'a, S, I> ResultSets for InMemoryResultSets<'_, I>
     where
         S: Schema,
-        I: Iterator<Item = RawStatement<'a, S>>,
+        I: Iterator<Item = BoxedStatement<'a, S>>,
     {
         type Error = InMemorySqliteError;
         type Rows<'r>

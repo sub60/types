@@ -814,8 +814,8 @@ fn bound_statement_is_the_body_of_a_cte() {
         sql!(SELECT id, name FROM users WHERE name = {name}).all()
     }
 
-    fn referrer_names<'a>(
-        users: impl Query<Schema = Users, Columns = (i64, String)> + 'a,
+    fn referrer_names(
+        users: impl Query<Schema = Users, Columns = (i64, String)>,
         min_id: i64,
     ) -> impl Query<Schema = Users, Output = Vec<String>> {
         sql!(

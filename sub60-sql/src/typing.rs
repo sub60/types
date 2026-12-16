@@ -319,10 +319,10 @@ where
     PhantomData
 }
 
-pub fn in_schema<S>(
+pub fn in_schema<S, P>(
     _: PhantomData<S>,
-    statement: Statement<'_, S, Unchecked, Write>,
-) -> Statement<'_, S, Unchecked, Write> {
+    statement: Statement<S, Unchecked, Write, P>,
+) -> Statement<S, Unchecked, Write, P> {
     statement
 }
 
@@ -377,13 +377,13 @@ pub fn read_as<R: ReadsColumn<C>, C: ?Sized>(
     PhantomData
 }
 
-pub fn split_query<'b, S, T, Q>(
+pub fn split_query<S, T, P, Q>(
     _: PhantomData<S>,
     query: Q,
-) -> (RawStatement<'b, S>, PhantomData<T>)
+) -> (RawStatement<S, P>, PhantomData<T>)
 where
     S: Schema,
-    Q: Query<Schema = S, Columns = T> + 'b,
+    Q: Query<Schema = S, Columns = T, Params = P>,
 {
     (query.into_raw(), PhantomData)
 }

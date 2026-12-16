@@ -16,24 +16,26 @@ use crate::{
     Write,
 };
 
-pub struct Statement<'a, S, C, E> {
-    raw: RawStatement<'a, S>,
+pub(crate) type BoxedStatement<'s, S> = RawStatement<S, Box<dyn Params + 's>>;
+
+pub struct Statement<S, C, E, P> {
+    raw: RawStatement<S, P>,
     /// The types of the statement's output columns.
     columns: PhantomData<fn() -> C>,
     /// The statement's effect on the database.
     effect: PhantomData<fn() -> E>,
 }
 
-pub struct Fetched<'a, S, F, E = Read> {
-    statement: RawStatement<'a, S>,
+pub struct Fetched<S, F, E, P> {
+    statement: RawStatement<S, P>,
     fetch: F,
     effect: PhantomData<fn() -> E>,
 }
 
-pub struct RawStatement<'a, S> {
+pub struct RawStatement<S, P> {
     fragments: &'static [&'static str],
     location: &'static Location<'static>,
-    params: Box<dyn Params + 'a>,
+    params: P,
     schema: PhantomData<fn() -> S>,
 }
 
@@ -46,9 +48,10 @@ pub trait Query<E: Effect = Read>: Batch<Effect = E> {
     type Columns;
 
     #[doc(hidden)]
-    fn into_raw<'s>(self) -> RawStatement<'s, Self::Schema>
-    where
-        Self: 's;
+    type Params: Params;
+
+    #[doc(hidden)]
+    fn into_raw(self) -> RawStatement<Self::Schema, Self::Params>;
 }
 
 pub trait Fetch {
@@ -89,14 +92,11 @@ pub enum DecodeRowError {
     UnusedColumns { num_decoded: usize, num_unused: usize },
 }
 
-impl<'a, S: Schema> Statement<'a, S, Unchecked, Write> {
+impl<S: Schema, P: Params> Statement<S, Unchecked, Write, P> {
     /// Creates a statement from the SQL around its parameters and their
     /// values.
     #[track_caller]
-    pub fn new<P: Params + 'a>(
-        fragments: &'static [&'static str],
-        params: P,
-    ) -> Self {
+    pub fn new(fragments: &'static [&'static str], params: P) -> Self {
         debug_assert_eq!(
             {
                 let mut num_params = 0;
@@ -111,7 +111,7 @@ impl<'a, S: Schema> Statement<'a, S, Unchecked, Write> {
             raw: RawStatement {
                 fragments,
                 location: Location::caller(),
-                params: Box::new(params),
+                params,
                 schema: PhantomData,
             },
             columns: PhantomData,
@@ -120,14 +120,14 @@ impl<'a, S: Schema> Statement<'a, S, Unchecked, Write> {
     }
 
     #[doc(hidden)]
-    pub fn with_columns<C>(self, _: C) -> Statement<'a, S, C, Write> {
+    pub fn with_columns<C>(self, _: C) -> Statement<S, C, Write, P> {
         Statement { raw: self.raw, columns: PhantomData, effect: PhantomData }
     }
 }
 
-impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
+impl<S: Schema, C, E, P> Statement<S, C, E, P> {
     /// Turns the statement into a query returning every row.
-    pub fn all<R: FromRow>(self) -> Fetched<'a, S, All<R>, E>
+    pub fn all<R: FromRow>(self) -> Fetched<S, All<R>, E, P>
     where
         C: ReadInto<R>,
     {
@@ -135,7 +135,7 @@ impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
     }
 
     /// Turns the statement into a query expecting no rows.
-    pub fn execute(self) -> Fetched<'a, S, Execute, E>
+    pub fn execute(self) -> Fetched<S, Execute, E, P>
     where
         C: NoColumns,
     {
@@ -143,7 +143,7 @@ impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
     }
 
     /// Turns the statement into a query expecting exactly one row.
-    pub fn one<R: FromRow>(self) -> Fetched<'a, S, One<R>, E>
+    pub fn one<R: FromRow>(self) -> Fetched<S, One<R>, E, P>
     where
         C: ReadInto<R>,
     {
@@ -151,7 +151,7 @@ impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
     }
 
     /// Turns the statement into a query expecting at most one row.
-    pub fn optional<R: FromRow>(self) -> Fetched<'a, S, Optional<R>, E>
+    pub fn optional<R: FromRow>(self) -> Fetched<S, Optional<R>, E, P>
     where
         C: ReadInto<R>,
     {
@@ -159,22 +159,38 @@ impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
     }
 
     #[doc(hidden)]
-    pub fn read_only(self) -> Statement<'a, S, C, Read> {
+    pub fn read_only(self) -> Statement<S, C, Read, P> {
         Statement { raw: self.raw, columns: PhantomData, effect: PhantomData }
     }
 }
 
-impl<'a, S, F, E> Fetched<'a, S, F, E> {
-    pub(crate) fn into_parts(self) -> (RawStatement<'a, S>, F) {
+impl<S, F, E, P> Fetched<S, F, E, P> {
+    pub(crate) fn into_parts(self) -> (RawStatement<S, P>, F) {
         (self.statement, self.fetch)
     }
 
-    fn new(statement: RawStatement<'a, S>, fetch: F) -> Self {
+    fn new(statement: RawStatement<S, P>, fetch: F) -> Self {
         Self { statement, fetch, effect: PhantomData }
     }
 }
 
-impl<S: Schema> RawStatement<'_, S> {
+impl<S, P: Params> RawStatement<S, P> {
+    /// Boxes the statement's parameters because the statements of a batch
+    /// share one type.
+    pub(crate) fn erase<'s>(self) -> BoxedStatement<'s, S>
+    where
+        P: 's,
+    {
+        RawStatement {
+            fragments: self.fragments,
+            location: self.location,
+            params: Box::new(self.params),
+            schema: PhantomData,
+        }
+    }
+}
+
+impl<S: Schema, P: Params> RawStatement<S, P> {
     #[cfg_attr(
         not(any(feature = "d1", feature = "sqlite-in-memory")),
         expect(dead_code)
@@ -195,25 +211,29 @@ impl<S: Schema> RawStatement<'_, S> {
     )]
     pub(crate) fn to_sql(&self) -> String {
         let mut sql = String::new();
-        push_sql::<S::Dialect>(&mut sql, self.fragments, &*self.params, &mut 0);
+        push_sql::<S::Dialect>(&mut sql, self.fragments, &self.params, &mut 0);
         sql
     }
 }
 
-impl<S: Schema, F: Fetch, E: Effect> Query<E> for Fetched<'_, S, F, E> {
+impl<S, F, E, P> Query<E> for Fetched<S, F, E, P>
+where
+    S: Schema,
+    F: Fetch,
+    E: Effect,
+    P: Params,
+{
     type Columns = <F::Row as FromRow>::Columns;
+    type Params = P;
 
-    fn into_raw<'s>(self) -> RawStatement<'s, S>
-    where
-        Self: 's,
-    {
+    fn into_raw(self) -> RawStatement<S, P> {
         self.statement
     }
 }
 
-impl<S> Param for RawStatement<'_, S> {
+impl<S, P: Params> Param for RawStatement<S, P> {
     fn sql(&self) -> ParamSql<'_> {
-        ParamSql::Statement { fragments: self.fragments, params: &*self.params }
+        ParamSql::Statement { fragments: self.fragments, params: &self.params }
     }
 
     fn encode<'s>(&'s self, f: &mut dyn FnMut(Value<'s>)) {
