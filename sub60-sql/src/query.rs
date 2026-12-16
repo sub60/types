@@ -2,9 +2,19 @@ use core::marker::PhantomData;
 use core::panic::Location;
 use core::{error, fmt};
 
-use crate::params::Params;
+use crate::params::{Param, ParamSql, Params};
 use crate::typing::{NoColumns, ReadInto, Unchecked};
-use crate::{DecodeError, FromRow, Read, Schema, SqlDialect, Value, Write};
+use crate::{
+    Batch,
+    DecodeError,
+    Effect,
+    FromRow,
+    Read,
+    Schema,
+    SqlDialect,
+    Value,
+    Write,
+};
 
 pub struct Statement<'a, S, C, E> {
     raw: RawStatement<'a, S>,
@@ -14,7 +24,7 @@ pub struct Statement<'a, S, C, E> {
     effect: PhantomData<fn() -> E>,
 }
 
-pub struct Query<'a, S, F, E = Read> {
+pub struct Fetched<'a, S, F, E = Read> {
     statement: RawStatement<'a, S>,
     fetch: F,
     effect: PhantomData<fn() -> E>,
@@ -25,6 +35,20 @@ pub struct RawStatement<'a, S> {
     location: &'static Location<'static>,
     params: Box<dyn Params + 'a>,
     schema: PhantomData<fn() -> S>,
+}
+
+/// A trait for batches made of a single statement.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a single statement with effect `{E}`"
+)]
+pub trait Query<E: Effect = Read>: Batch<Effect = E> {
+    /// The tuple of the types of the statement's columns.
+    type Columns;
+
+    #[doc(hidden)]
+    fn into_raw<'s>(self) -> RawStatement<'s, Self::Schema>
+    where
+        Self: 's;
 }
 
 pub trait Fetch {
@@ -76,7 +100,7 @@ impl<'a, S: Schema> Statement<'a, S, Unchecked, Write> {
         debug_assert_eq!(
             {
                 let mut num_params = 0;
-                params.counts(&mut |_| num_params += 1);
+                params.each(&mut |_| num_params += 1);
                 num_params + 1
             },
             fragments.len(),
@@ -103,35 +127,35 @@ impl<'a, S: Schema> Statement<'a, S, Unchecked, Write> {
 
 impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
     /// Turns the statement into a query returning every row.
-    pub fn all<R: FromRow>(self) -> Query<'a, S, All<R>, E>
+    pub fn all<R: FromRow>(self) -> Fetched<'a, S, All<R>, E>
     where
         C: ReadInto<R>,
     {
-        Query::new(self.raw, All(PhantomData))
+        Fetched::new(self.raw, All(PhantomData))
     }
 
     /// Turns the statement into a query expecting no rows.
-    pub fn execute(self) -> Query<'a, S, Execute, E>
+    pub fn execute(self) -> Fetched<'a, S, Execute, E>
     where
         C: NoColumns,
     {
-        Query::new(self.raw, Execute)
+        Fetched::new(self.raw, Execute)
     }
 
     /// Turns the statement into a query expecting exactly one row.
-    pub fn one<R: FromRow>(self) -> Query<'a, S, One<R>, E>
+    pub fn one<R: FromRow>(self) -> Fetched<'a, S, One<R>, E>
     where
         C: ReadInto<R>,
     {
-        Query::new(self.raw, One(PhantomData))
+        Fetched::new(self.raw, One(PhantomData))
     }
 
     /// Turns the statement into a query expecting at most one row.
-    pub fn optional<R: FromRow>(self) -> Query<'a, S, Optional<R>, E>
+    pub fn optional<R: FromRow>(self) -> Fetched<'a, S, Optional<R>, E>
     where
         C: ReadInto<R>,
     {
-        Query::new(self.raw, Optional(PhantomData))
+        Fetched::new(self.raw, Optional(PhantomData))
     }
 
     #[doc(hidden)]
@@ -140,7 +164,7 @@ impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
     }
 }
 
-impl<'a, S, F, E> Query<'a, S, F, E> {
+impl<'a, S, F, E> Fetched<'a, S, F, E> {
     pub(crate) fn into_parts(self) -> (RawStatement<'a, S>, F) {
         (self.statement, self.fetch)
     }
@@ -170,33 +194,30 @@ impl<S: Schema> RawStatement<'_, S> {
         expect(dead_code)
     )]
     pub(crate) fn to_sql(&self) -> String {
-        let (first, rest) = self
-            .fragments
-            .split_first()
-            .expect("a statement has at least one fragment");
-
-        let mut sql = String::from(*first);
-
-        let mut fragments = rest.iter();
-
-        let mut index = 0;
-
-        self.params.counts(&mut |count| {
-            for position in 0..count {
-                if position > 0 {
-                    sql.push_str(", ");
-                }
-                S::Dialect::push_placeholder(&mut sql, index);
-                index += 1;
-            }
-            sql.push_str(
-                fragments
-                    .next()
-                    .expect("each parameter has a fragment after it"),
-            );
-        });
-
+        let mut sql = String::new();
+        push_sql::<S::Dialect>(&mut sql, self.fragments, &*self.params, &mut 0);
         sql
+    }
+}
+
+impl<S: Schema, F: Fetch, E: Effect> Query<E> for Fetched<'_, S, F, E> {
+    type Columns = <F::Row as FromRow>::Columns;
+
+    fn into_raw<'s>(self) -> RawStatement<'s, S>
+    where
+        Self: 's,
+    {
+        self.statement
+    }
+}
+
+impl<S> Param for RawStatement<'_, S> {
+    fn sql(&self) -> ParamSql<'_> {
+        ParamSql::Statement { fragments: self.fragments, params: &*self.params }
+    }
+
+    fn encode<'s>(&'s self, f: &mut dyn FnMut(Value<'s>)) {
+        self.params.encode(f);
     }
 }
 
@@ -300,6 +321,56 @@ impl error::Error for DecodeRowError {
             Self::MissingColumn { .. } | Self::UnusedColumns { .. } => None,
         }
     }
+}
+
+/// Pushes the SQL of a statement's fragments and parameters onto `sql`.
+///
+/// The placeholders are numbered by counting up from `index`. A nested
+/// statement keeps counting from where the statement around it left off.
+#[cfg_attr(
+    not(any(feature = "d1", feature = "sqlite-in-memory")),
+    expect(dead_code)
+)]
+fn push_sql<D: SqlDialect>(
+    sql: &mut String,
+    fragments: &[&str],
+    params: &dyn Params,
+    index: &mut usize,
+) {
+    let (first, rest) =
+        fragments.split_first().expect("a statement has at least one fragment");
+
+    sql.push_str(first);
+
+    let mut fragments = rest.iter();
+
+    params.each(&mut |param| {
+        match param.sql() {
+            ParamSql::Placeholders(count) => {
+                for position in 0..count {
+                    if position > 0 {
+                        sql.push_str(", ");
+                    }
+                    D::push_placeholder(sql, *index);
+                    *index += 1;
+                }
+            },
+            ParamSql::Statement {
+                fragments: statement_fragments,
+                params: statement_params,
+            } => {
+                push_sql::<D>(
+                    sql,
+                    statement_fragments,
+                    statement_params,
+                    index,
+                );
+            },
+        }
+        sql.push_str(
+            fragments.next().expect("each parameter has a fragment after it"),
+        );
+    });
 }
 
 #[cfg(all(test, feature = "sqlite-in-memory"))]

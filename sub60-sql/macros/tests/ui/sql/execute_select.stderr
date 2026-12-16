@@ -12,7 +12,7 @@ note: required by a bound in `Statement::<'a, S, C, E>::execute`
    |
    | impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
 ...
-   |     pub fn execute(self) -> Query<'a, S, Execute, E>
+   |     pub fn execute(self) -> Fetched<'a, S, Execute, E>
    |     where
    |         C: NoColumns,
    |            ^^^^^^^^^ required by this bound in `Statement::<'a, S, C, E>::execute`

@@ -1,8 +1,8 @@
 use core::iter::{self, Chain, Flatten, Once};
 use core::option;
 
-use crate::query::RawStatement;
-use crate::{Fetch, FetchError, Query, Row, Schema, ValueRef};
+use crate::query::{Fetched, RawStatement};
+use crate::{Fetch, FetchError, Row, Schema, ValueRef};
 
 /// A trait for queries that run together in one transaction.
 pub trait Batch {
@@ -97,7 +97,7 @@ impl Effect for Write {
     type And<E: Effect> = Self;
 }
 
-impl<S: Schema, F: Fetch, E: Effect> Batch for Query<'_, S, F, E> {
+impl<S: Schema, F: Fetch, E: Effect> Batch for Fetched<'_, S, F, E> {
     type Output = F::Output;
     type Schema = S;
     type Effect = E;
@@ -327,7 +327,7 @@ mod tests {
         )
         .execute();
 
-        let insert_mike: Option<Query<'_, Users, Execute, Write>> = None;
+        let insert_mike: Option<Fetched<'_, Users, Execute, Write>> = None;
 
         let names =
             Statement::new(&["SELECT name FROM users"], ()).all::<String>();

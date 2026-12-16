@@ -1,15 +1,28 @@
-error[E0271]: type mismatch resolving `<(Query<'_, Users, Execute, Write>, Query<'_, Users, One<i64>>) as Batch>::Effect == Read`
+error[E0271]: type mismatch resolving `<(Fetched<'_, Users, Execute, Write>, Fetched<'_, Users, One<i64>>) as Batch>::Effect == Read`
   --> tests/ui/sql/write_as_read.rs:14:18
    |
 14 | fn add_john() -> impl Batch<Schema = Users, Effect = Read, Output = ((), i64)> {
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Read`, found `Write`
 
-error[E0271]: type mismatch resolving `<Query<'_, Users, Execute, Write> as Batch>::Effect == Read`
+error[E0277]: `sub60_sql::query::Fetched<'_, Users, Execute, sub60_sql::Write>` isn't a single statement with effect `sub60_sql::Read`
   --> tests/ui/sql/write_as_read.rs:21:19
    |
-21 | fn copy_john() -> impl Batch<Schema = Users, Effect = Read, Output = ()> {
-   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Read`, found `Write`
+21 |   fn copy_john() -> impl Query<Schema = Users, Output = ()> {
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Query` is not implemented for `sub60_sql::query::Fetched<'_, Users, Execute, sub60_sql::Write>`
+22 | /     sql!(
+23 | |         WITH john AS (SELECT id, name FROM users WHERE name = "john")
+24 | |         INSERT INTO users (id, name) SELECT id + 1, name FROM john
+25 | |     )
+26 | |     .execute()
+   | |______________- return type was inferred to be `sub60_sql::query::Fetched<'_, _, Execute, sub60_sql::Write>` here
    |
+help: the trait `Query<sub60_sql::Read>` is not implemented for `sub60_sql::query::Fetched<'_, Users, Execute, sub60_sql::Write>`
+      but trait `Query<sub60_sql::Write>` is implemented for it
+  --> $WORKSPACE/sub60-sql/src/query.rs
+   |
+   | impl<S: Schema, F: Fetch, E: Effect> Query<E> for Fetched<'_, S, F, E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `sub60_sql::Write`, found `sub60_sql::Read`
 note: the method call chain might not have had the expected associated types
   --> tests/ui/sql/write_as_read.rs:26:6
    |
@@ -21,12 +34,25 @@ note: the method call chain might not have had the expected associated types
 26 |       .execute()
    |        ^^^^^^^^^ `Batch::Effect` is `Write` here
 
-error[E0271]: type mismatch resolving `<Query<'_, Users, One<i64>, Write> as Batch>::Effect == Read`
+error[E0277]: `sub60_sql::query::Fetched<'_, Users, One<i64>, sub60_sql::Write>` isn't a single statement with effect `sub60_sql::Read`
   --> tests/ui/sql/write_as_read.rs:29:23
    |
-29 | fn count_deleted() -> impl Batch<Schema = Users, Effect = Read, Output = i64> {
-   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Read`, found `Write`
+29 |   fn count_deleted() -> impl Query<Schema = Users, Output = i64> {
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Query` is not implemented for `sub60_sql::query::Fetched<'_, Users, One<i64>, sub60_sql::Write>`
+30 | /     sql!(
+31 | |         SELECT count(*) FROM users
+32 | |         WHERE id IN (DELETE FROM users RETURNING id)
+33 | |     )
+34 | |     .one()
+   | |__________- return type was inferred to be `sub60_sql::query::Fetched<'_, _, One<_>, sub60_sql::Write>` here
    |
+help: the trait `Query<sub60_sql::Read>` is not implemented for `sub60_sql::query::Fetched<'_, Users, One<i64>, sub60_sql::Write>`
+      but trait `Query<sub60_sql::Write>` is implemented for it
+  --> $WORKSPACE/sub60-sql/src/query.rs
+   |
+   | impl<S: Schema, F: Fetch, E: Effect> Query<E> for Fetched<'_, S, F, E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `sub60_sql::Write`, found `sub60_sql::Read`
 note: the method call chain might not have had the expected associated types
   --> tests/ui/sql/write_as_read.rs:34:6
    |

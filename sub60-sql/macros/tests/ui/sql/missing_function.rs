@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{All, Query, Schema, sql, table, tables};
+use sub60_sql::{Query, Schema, sql, table, tables};
 
 struct Users;
 
@@ -11,11 +11,11 @@ table!(users { id: i64, name: str, referrer: Option<i64> });
 
 tables!(Users: users);
 
-fn lengths() -> Query<'static, Users, All<i64>> {
+fn lengths() -> impl Query<Schema = Users, Output = Vec<i64>> {
     sql!(SELECT lenght(name) FROM users).all()
 }
 
-fn lowered() -> Query<'static, Users, All<String>> {
+fn lowered() -> impl Query<Schema = Users, Output = Vec<String>> {
     sql!(SELECT lower(name, id) FROM users).all()
 }
 

@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{All, Query, Schema, sql, table, tables};
+use sub60_sql::{Query, Schema, sql, table, tables};
 
 struct Users;
 
@@ -11,7 +11,7 @@ table!(users { id: i64, name: str, referrer: Option<i64> });
 
 tables!(Users: users);
 
-fn names() -> Query<'static, Users, All<String>> {
+fn names() -> impl Query<Schema = Users, Output = Vec<String>> {
     sql!(SELECT substring(name FROM 2 FOR 3) FROM users).all()
 }
 

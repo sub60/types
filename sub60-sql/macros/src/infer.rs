@@ -55,6 +55,10 @@ pub(crate) struct Inference {
     pub(crate) outputs: Option<Vec<Output>>,
     /// Whether the statement only reads the database.
     pub(crate) reads_only: bool,
+    /// The CTEs whose body is a bind.
+    pub(crate) bound_ctes: Vec<BoundCte>,
+    /// The names of the statement's CTEs and their locations.
+    pub(crate) cte_names: Vec<(String, Location)>,
     /// The terms of the scalar subqueries walked so far, keyed by their span.
     subqueries: HashMap<Span, Term>,
     /// The common table expressions in scope and their columns, if the macro
@@ -90,6 +94,16 @@ pub(crate) struct Comparison {
     pub(crate) location: Location,
 }
 
+/// A CTE whose body is a bind.
+pub(crate) struct BoundCte {
+    /// The zero-based index of the bind.
+    pub(crate) bind: usize,
+    /// The number of columns that the CTE names.
+    pub(crate) num_columns: usize,
+    /// The location of the CTE's name in the SQL.
+    pub(crate) location: Location,
+}
+
 /// An output column of a statement.
 #[derive(Clone)]
 pub(crate) struct Output {
@@ -108,6 +122,9 @@ pub(crate) enum Term {
     /// The column that a value of an `INSERT` without a column list goes into.
     /// Both the row and the column are given by their zero-based index.
     Position { row: usize, index: usize, location: Location },
+    /// A column of a query bound as the body of a CTE. Both the bind and the
+    /// column are given by their zero-based index.
+    BoundColumn { bind: usize, index: usize, location: Location },
     /// The bind with the given zero-based index.
     Bind(usize),
     /// A value whose type doesn't depend on anything else, like a literal.
@@ -257,6 +274,48 @@ impl Inference {
         {
             self.binds.entry(index).or_insert_with(|| term.clone());
         }
+    }
+
+    /// Records a CTE whose body is the bind at `bind` and returns the CTE's
+    /// columns.
+    fn bound_cte(
+        &mut self,
+        bind: usize,
+        alias: &ast::TableAlias,
+    ) -> Option<Vec<Output>> {
+        let location = alias.name.span.start;
+
+        if alias.columns.is_empty() {
+            self.errors.push((
+                location,
+                "name the columns of the bound statement after the CTE's \
+                 name, like `users (id, name)`",
+            ));
+            return None;
+        }
+
+        self.bound_ctes.push(BoundCte {
+            bind,
+            num_columns: alias.columns.len(),
+            location,
+        });
+
+        let columns = alias
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| Output {
+                name: Some(column.name.value.clone()),
+                term: Term::BoundColumn {
+                    bind,
+                    index,
+                    location: column.name.span.start,
+                },
+                span: column.name.span,
+            })
+            .collect();
+
+        Some(columns)
     }
 
     /// Checks that a row of `count` values has one value per column that an
@@ -716,6 +775,12 @@ impl Inference {
         if let Some(with) = &query.with {
             for cte in &with.cte_tables {
                 let name = cte.alias.name.value.clone();
+                self.cte_names.push((name.clone(), cte.alias.name.span.start));
+                if let Some(bind) = body_bind(&cte.query) {
+                    let columns = self.bound_cte(bind, &cte.alias);
+                    self.ctes.push((name, columns));
+                    continue;
+                }
                 // A recursive CTE is in scope while its own body is walked.
                 // It has no columns there because they're only known after
                 // the walk.
@@ -839,8 +904,9 @@ impl Inference {
                 self.set_expr(right, outer);
                 (None, outputs)
             },
-            // A write after a `WITH` parses as a query whose body is the
-            // write. The write is walked here so that it sees the CTEs.
+            // We walk a write here because the parser puts a write that follows
+            // a `WITH` in the body of a query. Only here are the query's CTEs
+            // in scope.
             ast::SetExpr::Insert(statement)
             | ast::SetExpr::Update(statement)
             | ast::SetExpr::Delete(statement) => {
@@ -1352,6 +1418,30 @@ fn placeholder(expr: &ast::Expr) -> Option<usize> {
         return None;
     };
     placeholder.strip_prefix('?')?.parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// Returns the query parsed in place of the CTE body bound at `bind`.
+pub(crate) fn body_query(bind: usize) -> String {
+    // This name can't collide with a user's table because `sql!` quotes names
+    // with square brackets.
+    format!("SELECT * FROM \"bind {bind}\"")
+}
+
+/// Returns the index of the bind that a CTE's body stands for, or `None` if the
+/// body is a query of its own.
+fn body_bind(query: &ast::Query) -> Option<usize> {
+    let ast::SetExpr::Select(select) = &*query.body else { return None };
+    let [table] = select.from.as_slice() else { return None };
+    let ast::TableFactor::Table { name, .. } = &table.relation else {
+        return None;
+    };
+    let [ast::ObjectNamePart::Identifier(ident)] = name.0.as_slice() else {
+        return None;
+    };
+    if ident.quote_style != Some('"') {
+        return None;
+    }
+    ident.value.strip_prefix("bind ")?.parse().ok()
 }
 
 /// Returns whether a statement only reads the database.

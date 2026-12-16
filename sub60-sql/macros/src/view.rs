@@ -158,6 +158,7 @@ fn term_type(term: &Term, schema: &Type) -> Option<TokenStream> {
         },
         Term::Bind(_)
         | Term::Position { .. }
+        | Term::BoundColumn { .. }
         | Term::Wildcard
         | Term::Unknown => return None,
     })

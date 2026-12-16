@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{All, Any, Execute, Query, Schema, Write, sql, table, tables};
+use sub60_sql::{Any, Query, Schema, Write, sql, table, tables};
 
 struct Users;
 
@@ -17,20 +17,20 @@ table!(users {
 
 tables!(Users: users);
 
-fn payloads() -> Query<'static, Users, All<String>> {
+fn payloads() -> impl Query<Schema = Users, Output = Vec<String>> {
     sql!(SELECT payload FROM users).all()
 }
 
-fn set_length() -> Query<'static, Users, Execute, Write> {
+fn set_length() -> impl Query<Write, Schema = Users, Output = ()> {
     sql!(UPDATE users SET name_length = 1).execute()
 }
 
-fn insert_length() -> Query<'static, Users, Execute, Write> {
+fn insert_length() -> impl Query<Write, Schema = Users, Output = ()> {
     sql!(INSERT INTO users (id, name, name_length) VALUES (1, "john", 4))
         .execute()
 }
 
-fn insert_positionally() -> Query<'static, Users, Execute, Write> {
+fn insert_positionally() -> impl Query<Write, Schema = Users, Output = ()> {
     sql!(INSERT INTO users VALUES (1, "john", 4, NULL)).execute()
 }
 

@@ -19,7 +19,7 @@ use syn::{Expr, Lit, Token, Type};
 
 use crate::infer::{self, Output, Primitive, Term};
 
-#[expect(clippy::too_many_lines)]
+#[expect(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut sql = Sql {
         fragments: vec![String::new()],
@@ -60,7 +60,56 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 
     let mut errors = Vec::new();
 
+    // We evaluate the query bound as a CTE's body before the checks and the
+    // other binds because their types can depend on the query's columns. As a
+    // result, a bind written before the CTE runs after the query.
+    let bound_queries = sql
+        .binds
+        .iter()
+        .enumerate()
+        .filter(|(_, bind)| matches!(bind.kind, BindKind::Query))
+        .map(|(index, bind)| {
+            let (statement, columns) = bound_query_bindings(index);
+            let span = Span::mixed_site().located_at(bind.span);
+            let split_query = Ident::new("split_query", span);
+            let expr = &bind.expr;
+            quote_spanned! {span=>
+                let (#statement, #columns) =
+                    ::sub60_sql::typing::#split_query(#schema, #expr);
+            }
+        })
+        .collect::<Vec<_>>();
+
     let mut checks = Vec::new();
+
+    for (name, location) in &inference.cte_names {
+        let span = sql.span_at(*location);
+        if let Some(name) = identifier(name, span) {
+            checks.push(no_table_named(&name, span, &schema));
+        }
+    }
+
+    for cte in &inference.bound_ctes {
+        let (_, tuple) = bound_query_bindings(cte.bind);
+        let tuple = sql.binding_at(&tuple, cte.location);
+        let span = Span::mixed_site().located_at(sql.span_at(cte.location));
+        let columns_of = Ident::new("columns_of", span);
+        let count = Literal::usize_unsuffixed(cte.num_columns);
+        let columns = (0..cte.num_columns)
+            .map(|index| bound_column_binding(cte.bind, index))
+            .collect::<Vec<_>>();
+        let list = columns.iter().rev().fold(
+            quote!(::sub60_sql::typing::Nil),
+            |list, column| quote!(::sub60_sql::typing::Cons(#column, #list)),
+        );
+        // Each column the CTE names gets a binding without a type. Rustc infers
+        // the types by matching the list of the bindings against the bound
+        // query's columns.
+        checks.push(quote_spanned! {span=>
+            #(let #columns = ::core::marker::PhantomData;)*
+            ::sub60_sql::typing::#columns_of::<_, _, #count>(&#list, #tuple);
+        });
+    }
 
     // Each place that names a column is looked up once, and the terms that use
     // it reuse its binding. Two lookups of a missing column at the same place
@@ -164,8 +213,12 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut bind_types = Vec::new();
 
     for (index, bind) in sql.binds.iter().enumerate() {
+        if let BindKind::Query = bind.kind {
+            bind_types.push(None);
+            continue;
+        }
         match sql.bind_type(index, inference.binds.get(&index), &schema) {
-            Some(ty) => bind_types.push(ty),
+            Some(ty) => bind_types.push(Some(ty)),
             None => errors.push(syn::Error::new(
                 bind.span,
                 "can't infer the type of this bind. Write its type or its \
@@ -207,7 +260,14 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let params = binds
         .into_iter()
         .zip(bind_types)
-        .map(|(bind, ty)| bind.into_param(&ty))
+        .enumerate()
+        .map(|(index, (bind, ty))| match ty {
+            Some(ty) => bind.into_param(&ty),
+            None => {
+                let (statement, _) = bound_query_bindings(index);
+                quote!(#statement)
+            },
+        })
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
@@ -216,6 +276,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     Ok(quote! {
         {
             let #schema = ::core::marker::PhantomData;
+            #(#bound_queries)*
             #(#checks)*
             ::sub60_sql::typing::in_schema(
                 #schema,
@@ -233,15 +294,15 @@ fn is_ident(name: &str) -> bool {
 
 /// Calls the function of `sub60_sql::typing` named `function` on the types
 /// `left` and `right` from `span`.
-//
-// Every token of the call is at `span` because rustc reports a failed bound on
-// the whole call, otherwise errors would span the whole macro call.
 fn call_at(
     function: &str,
     left: &TokenStream,
     right: &TokenStream,
     span: Span,
 ) -> TokenStream {
+    // Every token of the call is at `span` because rustc reports a failed
+    // bound on the whole call, otherwise errors would span the whole macro
+    // call.
     let span = Span::mixed_site().located_at(span);
     let function = Ident::new(function, span);
     let [left_binding, right_binding] =
@@ -268,10 +329,6 @@ pub(crate) fn identifier(name: &str, span: Span) -> Option<Ident> {
 }
 
 /// Looks up the type of a table in the statement's schema.
-//
-// Each lookup declares local traits with the names written into their error
-// messages. Rustc would qualify the names if errors printed them as types
-// (e.g. `f::lower`) because other queries declare types with the same names.
 fn table_type(table: &Ident, span: Span, schema: &Ident) -> TokenStream {
     let name = table.unraw();
     let message = format!("`{{Self}}` has no table `{name}`");
@@ -284,6 +341,10 @@ fn table_type(table: &Ident, span: Span, schema: &Ident) -> TokenStream {
     // out "similarly named" traits that a failing type does implement.
     let table_trait = Ident::new(&format!("table_{name}"), span);
     let table_of = Ident::new("table_of", span);
+    // Each lookup declares local traits with the names written into their
+    // error messages. Rustc would qualify the names if errors printed them as
+    // types (e.g. `f::lower`) because other queries declare types with the
+    // same names.
     quote_spanned! {span=>
         {
             #[allow(non_camel_case_types)]
@@ -313,9 +374,6 @@ fn table_type(table: &Ident, span: Span, schema: &Ident) -> TokenStream {
 
 /// Looks up the type of `table.column` in the statement's schema, and checks
 /// that statements can write the column if `writes` is true.
-//
-// The lookup's span and its trait's name are picked for the same reasons as
-// in `table_type`.
 #[expect(clippy::too_many_arguments)]
 fn column_type(
     table: &Ident,
@@ -328,6 +386,8 @@ fn column_type(
     let name = column.unraw();
     let column_message = format!("`{{Self}}` has no column `{name}`");
     let column_chars = name_type(column);
+    // The lookup's span and its trait's name are picked for the same reasons
+    // as in `table_type`.
     let span = Span::mixed_site().located_at(span);
     let column_trait = Ident::new(&format!("column_{name}"), span);
     let column_of = Ident::new("column_of", span);
@@ -394,6 +454,50 @@ fn column_type(
             <_ as #column_trait>::#column_of(#table_binding)
         }
     }
+}
+
+/// Checks that the statement's schema has no table named `name`.
+fn no_table_named(name: &Ident, span: Span, schema: &Ident) -> TokenStream {
+    let chars = name_type(name);
+    let span = Span::mixed_site().located_at(span);
+    // The trait is named after the CTE because rustc's error names the trait.
+    let check_trait =
+        Ident::new(&format!("cte_{}_shadows_a_table", name.unraw()), span);
+    let check = Ident::new("check", span);
+    // We check that the table is missing through an ambiguity because Rust
+    // can't require that a type doesn't implement a trait. The trait below has
+    // an impl for every schema and a second impl for schemas with the table.
+    // For a schema with the table, rustc can't tell which impl the call means
+    // and reports the ambiguity.
+    quote_spanned! {span=>
+        {
+            #[allow(non_camel_case_types)]
+            trait #check_trait<A> {
+                fn #check(_: ::core::marker::PhantomData<Self>) {}
+            }
+
+            impl<S> #check_trait<()> for S {}
+
+            impl<S: ::sub60_sql::typing::HasTable<#chars>> #check_trait<u8> for S {}
+
+            <_ as #check_trait<_>>::#check(#schema);
+        }
+    }
+}
+
+/// Returns the name of the binding that holds the type of the column at `index`
+/// of the query bound at `bind`.
+fn bound_column_binding(bind: usize, index: usize) -> Ident {
+    Ident::new(&format!("query_{bind}_column_{index}"), Span::mixed_site())
+}
+
+/// Returns the names of the bindings that hold the statement of the query
+/// bound at `bind` and the tuple of its columns' types.
+fn bound_query_bindings(bind: usize) -> (Ident, Ident) {
+    (
+        Ident::new(&format!("query_{bind}"), Span::mixed_site()),
+        Ident::new(&format!("query_{bind}_columns"), Span::mixed_site()),
+    )
 }
 
 /// Looks up the type that a function of the statement's dialect returns for
@@ -476,11 +580,20 @@ struct Sql {
 /// A value bound to a statement.
 struct Bind {
     expr: Expr,
-    /// Whether `expr` is a list with one parameter per item.
-    is_list: bool,
+    kind: BindKind,
     annotation: Option<TypeAnnotation>,
     /// The span of the braces around the bind.
     span: Span,
+}
+
+/// The part of a statement that a bind fills.
+enum BindKind {
+    /// A parameter that takes the bind's value.
+    Single,
+    /// One parameter per item of the bind's list.
+    List,
+    /// A query whose SQL takes the place of a CTE's body.
+    Query,
 }
 
 /// The type an output column is read into, written as `{: T}` after the
@@ -516,7 +629,7 @@ impl Bind {
     /// Turns the bind into the expression of its statement parameter. The value
     /// has to encode like the type in the `PhantomData` that `ty` builds.
     fn into_param(self, ty: &TokenStream) -> TokenStream {
-        let Self { expr, is_list, span, .. } = self;
+        let Self { expr, kind, span, .. } = self;
 
         // The expansion around the bound expression is at the bind with the
         // hygiene of `call_at`'s tokens. Rustc reports a failed bound over the
@@ -526,7 +639,7 @@ impl Bind {
         let expected = Ident::new("expected", span);
         let value = Ident::new("value", span);
 
-        if is_list {
+        if let BindKind::List = kind {
             quote_spanned! {span=>
                 {
                     let #expected = #ty;
@@ -559,10 +672,9 @@ impl Bind {
 
 impl Sql {
     /// Refers to a binding of the expansion from the token at `location`.
-    //
-    // The binding is named with the token's location because errors about
-    // its type would otherwise span the whole macro call.
     fn binding_at(&self, binding: &Ident, location: Location) -> TokenStream {
+        // The binding is named with the token's location because errors about
+        // its type would otherwise span the whole macro call.
         let span = Span::mixed_site().located_at(self.span_at(location));
         let binding = Ident::new(&binding.to_string(), span);
         quote!(#binding)
@@ -586,6 +698,38 @@ impl Sql {
                 Some(column_type(table, column, bind.span, schema, false))
             },
             None => self.term_type(inferred?, schema),
+        }
+    }
+
+    /// Returns the bind in a group of tokens if the group is the body of a CTE
+    /// and holds nothing but the bind.
+    fn bound_query_in(&self, group: &Group) -> Option<Group> {
+        if group.delimiter() != Delimiter::Parenthesis {
+            return None;
+        }
+
+        // A CTE's body comes after `AS`, or after `MATERIALIZED` when the CTE
+        // has a hint. No other part of SQL puts parentheses after either word.
+        let last_word = self
+            .text
+            .trim_end()
+            .rsplit(|char: char| !char.is_alphanumeric() && char != '_')
+            .next()?;
+        if !["AS", "MATERIALIZED"]
+            .iter()
+            .any(|word| last_word.eq_ignore_ascii_case(word))
+        {
+            return None;
+        }
+
+        let mut tokens = group.stream().into_iter();
+        match (tokens.next(), tokens.next()) {
+            (Some(TokenTree::Group(bind)), None)
+                if bind.delimiter() == Delimiter::Brace =>
+            {
+                Some(bind)
+            },
+            _ => None,
         }
     }
 
@@ -777,6 +921,32 @@ impl Sql {
         syn::Error::new(span, message)
     }
 
+    /// Pushes a bind whose query becomes the body of a CTE.
+    fn push_bound_query(&mut self, group: &Group) -> syn::Result<()> {
+        let expr = syn::parse2::<Expr>(group.stream()).map_err(|error| {
+            syn::Error::new(
+                group.span(),
+                format!(
+                    "expected a statement to bind as the CTE's body: {error}"
+                ),
+            )
+        })?;
+
+        self.pieces.push((self.text.len(), group.span()));
+        self.text.push_str(&infer::body_query(self.binds.len()));
+        self.binds.push(Bind {
+            expr,
+            kind: BindKind::Query,
+            annotation: None,
+            span: group.span(),
+        });
+        self.fragments.push(String::new());
+        self.is_empty = false;
+        self.glue_next = false;
+
+        Ok(())
+    }
+
     fn push_group(&mut self, group: &Group) -> syn::Result<()> {
         let (open, close, glue_open) = match group.delimiter() {
             Delimiter::Brace => return self.push_hole(group),
@@ -787,8 +957,13 @@ impl Sql {
             Delimiter::None => return self.push_tokens(group.stream()),
         };
 
+        let bound_query = self.bound_query_in(group);
+
         self.push_text(open, group.span_open(), glue_open, true);
-        self.push_tokens(group.stream())?;
+        match bound_query {
+            Some(bound_query) => self.push_bound_query(&bound_query)?,
+            None => self.push_tokens(group.stream())?,
+        }
         self.push_text(close, group.span_close(), true, false);
 
         Ok(())
@@ -862,7 +1037,12 @@ impl Sql {
 
         self.pieces.push((self.text.len(), group.span()));
         self.text.push_str(&format!("?{}", self.binds.len() + 1));
-        self.binds.push(Bind { expr, is_list, annotation, span: group.span() });
+        self.binds.push(Bind {
+            expr,
+            kind: if is_list { BindKind::List } else { BindKind::Single },
+            annotation,
+            span: group.span(),
+        });
         self.fragments.push(String::new());
         self.is_empty = false;
         self.glue_next = false;
@@ -995,6 +1175,10 @@ impl Sql {
                 Some(quote_spanned! {span=>
                     ::sub60_sql::typing::#column_at::<_, #index>(#table)
                 })
+            },
+            Term::BoundColumn { bind, index, location } => {
+                let column = bound_column_binding(*bind, *index);
+                Some(self.binding_at(&column, *location))
             },
             Term::Bind(index) => self.bind_type(*index, None, schema),
             Term::Primitive(primitive) => {

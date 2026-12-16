@@ -1,6 +1,9 @@
 use crate::{Decode, DecodeRowError, ValueRef};
 
 pub trait FromRow: Sized {
+    /// The tuple of the types of the row's columns.
+    type Columns;
+
     fn from_row(row: &mut Row<'_, '_>) -> Result<Self, DecodeRowError>;
 }
 
@@ -44,12 +47,16 @@ impl<'a> Row<'_, 'a> {
 }
 
 impl<T: Decode> FromRow for T {
+    type Columns = (T,);
+
     fn from_row(row: &mut Row<'_, '_>) -> Result<Self, DecodeRowError> {
         row.column()
     }
 }
 
 impl FromRow for () {
+    type Columns = ();
+
     fn from_row(_: &mut Row<'_, '_>) -> Result<Self, DecodeRowError> {
         Ok(())
     }
@@ -58,6 +65,8 @@ impl FromRow for () {
 macro_rules! impl_from_row_for_tuple {
     ($($T:ident),+) => {
         impl<$($T: FromRow),+> FromRow for ($($T,)+) {
+            type Columns = Self;
+
             fn from_row(row: &mut Row<'_, '_>) -> Result<Self, DecodeRowError> {
                 Ok(($($T::from_row(row)?,)+))
             }

@@ -1,0 +1,23 @@
+error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<'_, _, All<i64>>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>` isn't a single statement with effect `sub60_sql::Read`
+  --> tests/ui/sql/cte_bind_mapped.rs:17:13
+   |
+16 |           WITH n (id) AS ({
+   |  _________________________-
+17 | |             sql!(SELECT id FROM users).all().map(|ids: Vec<i64>| ids)
+   | |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+18 | |         })
+   | |_________- required by a bound introduced by this call
+   |
+   = help: the trait `Query` is not implemented for `sub60_sql::Map<sub60_sql::query::Fetched<'_, _, All<i64>>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>`
+help: the trait `Query<E>` is implemented for `sub60_sql::query::Fetched<'_, S, F, E>`
+  --> $WORKSPACE/sub60-sql/src/query.rs
+   |
+   | impl<S: Schema, F: Fetch, E: Effect> Query<E> for Fetched<'_, S, F, E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `sub60_sql::typing::split_query`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn split_query<'b, S, T, Q>(
+...
+   |     Q: Query<Schema = S, Columns = T> + 'b,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `split_query`

@@ -1,0 +1,12 @@
+error[E0283]: type annotations needed
+  --> tests/ui/sql/cte_named_after_table.rs:15:15
+   |
+15 |     sql!(WITH users AS (SELECT 1 AS id) SELECT id FROM users).all()
+   |               ^^^^^ cannot infer type
+   |
+note: multiple `impl`s satisfying `Users: cte_users_shadows_a_table<_>` found
+  --> tests/ui/sql/cte_named_after_table.rs:15:15
+   |
+15 |     sql!(WITH users AS (SELECT 1 AS id) SELECT id FROM users).all()
+   |               ^^^^^
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,0 +1,23 @@
+error[E0277]: `sub60_sql::query::Fetched<'_, _, All<_>, sub60_sql::Write>` isn't a single statement with effect `sub60_sql::Read`
+  --> tests/ui/sql/cte_bind_write.rs:16:30
+   |
+16 |         WITH gone (id) AS ({ sql!(DELETE FROM users RETURNING id).all() })
+   |                            --^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^--
+   |                            | |
+   |                            | the trait `Query` is not implemented for `sub60_sql::query::Fetched<'_, _, All<_>, sub60_sql::Write>`
+   |                            required by a bound introduced by this call
+   |
+help: the trait `Query<sub60_sql::Read>` is not implemented for `sub60_sql::query::Fetched<'_, _, All<_>, sub60_sql::Write>`
+      but trait `Query<sub60_sql::Write>` is implemented for it
+  --> $WORKSPACE/sub60-sql/src/query.rs
+   |
+   | impl<S: Schema, F: Fetch, E: Effect> Query<E> for Fetched<'_, S, F, E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `sub60_sql::Write`, found `sub60_sql::Read`
+note: required by a bound in `sub60_sql::typing::split_query`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn split_query<'b, S, T, Q>(
+...
+   |     Q: Query<Schema = S, Columns = T> + 'b,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `split_query`

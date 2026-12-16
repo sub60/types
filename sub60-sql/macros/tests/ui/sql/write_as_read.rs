@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{Batch, Read, Schema, sql, table, tables};
+use sub60_sql::{Batch, Query, Read, Schema, sql, table, tables};
 
 struct Users;
 
@@ -18,7 +18,7 @@ fn add_john() -> impl Batch<Schema = Users, Effect = Read, Output = ((), i64)> {
     )
 }
 
-fn copy_john() -> impl Batch<Schema = Users, Effect = Read, Output = ()> {
+fn copy_john() -> impl Query<Schema = Users, Output = ()> {
     sql!(
         WITH john AS (SELECT id, name FROM users WHERE name = "john")
         INSERT INTO users (id, name) SELECT id + 1, name FROM john
@@ -26,7 +26,7 @@ fn copy_john() -> impl Batch<Schema = Users, Effect = Read, Output = ()> {
     .execute()
 }
 
-fn count_deleted() -> impl Batch<Schema = Users, Effect = Read, Output = i64> {
+fn count_deleted() -> impl Query<Schema = Users, Output = i64> {
     sql!(
         SELECT count(*) FROM users
         WHERE id IN (DELETE FROM users RETURNING id)

@@ -13,7 +13,7 @@ note: required by a bound in `Statement::<'a, S, C, E>::one`
    |
    | impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
 ...
-   |     pub fn one<R: FromRow>(self) -> Query<'a, S, One<R>, E>
+   |     pub fn one<R: FromRow>(self) -> Fetched<'a, S, One<R>, E>
    |     where
    |         C: ReadInto<R>,
    |            ^^^^^^^^^^^ required by this bound in `Statement::<'a, S, C, E>::one`

@@ -1,0 +1,57 @@
+error: name the columns of the bound statement after the CTE's name, like `users (id, name)`
+  --> tests/ui/sql/cte_bind_columns.rs:27:15
+   |
+27 |     sql!(WITH n AS ({ named("john") }) SELECT id FROM n).all()
+   |               ^
+
+error[E0277]: the bound query's `Columns` are `<impl Query + Batch<Schema = Users, Output = Vec<i64>> as Query>::Columns`, not a tuple of 1
+  --> tests/ui/sql/cte_bind_columns.rs:23:15
+   |
+23 |     sql!(WITH n (id) AS ({ ids() }) SELECT id FROM n).all()
+   |               ^ the CTE names 1
+   |
+   = help: the trait `sub60_sql::typing::TupleOf<1>` is not implemented for `<impl Query + Batch<Schema = Users, Output = Vec<i64>> as Query>::Columns`
+help: the trait `sub60_sql::typing::TupleOf<1>` is implemented for `(A,)`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | impl<A> TupleOf<1> for (A,) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `sub60_sql::typing::columns_of`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn columns_of<T: TupleOf<N, List = L>, L, const N: usize>(
+   |                      ^^^^^^^^^^^^^^^^^^^^ required by this bound in `columns_of`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the bound query's `Columns` are `(i64, String)`, not a tuple of 1
+  --> tests/ui/sql/cte_bind_columns.rs:31:15
+   |
+31 |     sql!(WITH n (id) AS ({ named("john") }) SELECT id FROM n).all()
+   |               ^ the CTE names 1
+   |
+   = help: the trait `sub60_sql::typing::TupleOf<1>` is not implemented for `(i64, String)`
+help: the trait `sub60_sql::typing::TupleOf<1>` is implemented for `(A,)`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | impl<A> TupleOf<1> for (A,) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `sub60_sql::typing::columns_of`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn columns_of<T: TupleOf<N, List = L>, L, const N: usize>(
+   |                      ^^^^^^^^^^^^^^^^^^^^ required by this bound in `columns_of`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `String` and `i64` have different SQL types
+  --> tests/ui/sql/cte_bind_columns.rs:37:32
+   |
+37 |         SELECT id FROM n WHERE name = 1
+   |                                ^^^^ this can't be compared with a `i64`
+   |
+   = help: the trait `sub60_sql::typing::Comparable<i64>` is not implemented for `String`
+note: required by a bound in `sub60_sql::typing::compare`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn compare<L: Comparable<R> + ?Sized, R: ?Sized>(
+   |                   ^^^^^^^^^^^^^ required by this bound in `compare`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

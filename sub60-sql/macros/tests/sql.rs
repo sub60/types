@@ -5,7 +5,6 @@ use sub60_sql::{
     DecodeError,
     Encode,
     JsonArray,
-    One,
     Query,
     Read,
     Schema,
@@ -192,7 +191,7 @@ fn column_annotations_check_the_schema() {
 
 #[test]
 fn query_function_binds_a_borrowed_argument() {
-    fn user_id(name: &str) -> Query<'_, Users, One<i64>> {
+    fn user_id(name: &str) -> impl Query<Schema = Users, Output = i64> {
         sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
     }
 
@@ -208,7 +207,7 @@ fn query_function_binds_a_borrowed_argument() {
 
 #[test]
 fn query_function_binds_text_borrowed_by_an_argument() {
-    fn user_id(name: &UserName) -> Query<'_, Users, One<i64>> {
+    fn user_id(name: &UserName) -> impl Query<Schema = Users, Output = i64> {
         sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
     }
 
@@ -226,7 +225,7 @@ fn query_function_binds_text_borrowed_by_an_argument() {
 
 #[test]
 fn query_function_binds_text_it_builds() {
-    fn user_id(first_letter: char) -> Query<'static, Users, One<i64>> {
+    fn user_id(first_letter: char) -> impl Query<Schema = Users, Output = i64> {
         let name = format!("{first_letter}ohn");
         sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
     }
@@ -303,7 +302,7 @@ fn query_function_binds_an_owned_argument_encoded_as_static_text() {
         }
     }
 
-    fn user_id(name: Name) -> Query<'static, Users, One<i64>> {
+    fn user_id(name: Name) -> impl Query<Schema = Users, Output = i64> {
         sql!(SELECT id FROM users WHERE name = {name: users.name}).one()
     }
 
@@ -801,6 +800,66 @@ fn writes_after_a_cte_have_types() {
     .one();
 
     assert_eq!(db.run_sync(delete).unwrap(), (2, String::from("jack")));
+}
+
+#[test]
+fn bound_statement_is_the_body_of_a_cte() {
+    fn users_named(
+        name: &str,
+    ) -> impl Query<
+        Schema = Users,
+        Columns = (i64, String),
+        Output = Vec<(i64, String)>,
+    > {
+        sql!(SELECT id, name FROM users WHERE name = {name}).all()
+    }
+
+    fn referrer_names<'a>(
+        users: impl Query<Schema = Users, Columns = (i64, String)> + 'a,
+        min_id: i64,
+    ) -> impl Query<Schema = Users, Output = Vec<String>> {
+        sql!(
+            WITH
+                recent AS (SELECT id FROM users WHERE id >= {min_id}),
+                named (id, name) AS MATERIALIZED ({users})
+            SELECT r.name
+            FROM named AS n
+            JOIN recent AS c ON c.id = n.id
+            JOIN users AS u ON u.id = n.id
+            JOIN users AS r ON r.id = u.referrer
+            WHERE n.name <> {"jack"}
+        )
+        .all()
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (id, name, referrer)
+        VALUES (1, "john", NULL), (2, "jack", 1), (3, "jill", 2)
+    )
+    .execute();
+
+    db.run_sync(insert).unwrap();
+
+    assert_eq!(
+        db.run_sync(users_named("jill")).unwrap(),
+        [(3, String::from("jill"))],
+    );
+
+    let names = referrer_names(users_named("jill"), 2);
+
+    assert_eq!(db.run_sync(names).unwrap(), ["jack"]);
+
+    let count = sql!(
+        WITH referred (id) AS ({
+            sql!(SELECT id FROM users WHERE referrer IS NOT NULL).all()
+        })
+        SELECT count(*) FROM referred
+    )
+    .one();
+
+    assert_eq!(db.run_sync(count).unwrap(), 2);
 }
 
 #[test]

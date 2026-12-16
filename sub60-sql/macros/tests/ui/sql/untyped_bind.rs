@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{All, Query, Schema, sql, table, tables};
+use sub60_sql::{Query, Schema, sql, table, tables};
 
 struct Users;
 
@@ -11,7 +11,7 @@ table!(users { id: i64, name: str, referrer: Option<i64> });
 
 tables!(Users: users);
 
-fn ids(name: &str) -> Query<'_, Users, All<i64>> {
+fn ids(name: &str) -> impl Query<Schema = Users, Output = Vec<i64>> {
     sql!(SELECT id FROM users WHERE name = lower({name})).all()
 }
 

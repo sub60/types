@@ -1,10 +1,12 @@
 use core::marker::PhantomData;
 
+use crate::query::RawStatement;
 use crate::{
     Decode,
     DecodeError,
     Encode,
     FromRow,
+    Query,
     Schema,
     SqlType,
     Statement,
@@ -107,6 +109,16 @@ pub struct Unchecked;
 pub trait Columns {
     /// The type of a row with these columns.
     type Row: FromRow;
+}
+
+/// A trait for the tuples of `N` types.
+#[diagnostic::on_unimplemented(
+    message = "the bound query's `Columns` are `{Self}`, not a tuple of {N}",
+    label = "the CTE names {N}"
+)]
+pub trait TupleOf<const N: usize> {
+    /// The list of the tuple's types.
+    type List;
 }
 
 /// The class of numbers and booleans.
@@ -218,6 +230,12 @@ pub fn column_at<T: ColumnAt<N>, const N: usize>(
     _: PhantomData<T>,
 ) -> PhantomData<T::Type> {
     PhantomData
+}
+
+pub fn columns_of<T: TupleOf<N, List = L>, L, const N: usize>(
+    _: &L,
+    _: PhantomData<T>,
+) {
 }
 
 pub fn with_columns<T: HasColumns<N>, const N: usize>(
@@ -357,6 +375,17 @@ pub fn read_as<R: ReadsColumn<C>, C: ?Sized>(
     _: PhantomData<C>,
 ) -> PhantomData<R> {
     PhantomData
+}
+
+pub fn split_query<'b, S, T, Q>(
+    _: PhantomData<S>,
+    query: Q,
+) -> (RawStatement<'b, S>, PhantomData<T>)
+where
+    S: Schema,
+    Q: Query<Schema = S, Columns = T> + 'b,
+{
+    (query.into_raw(), PhantomData)
 }
 
 impl ColumnSql for bool {
@@ -561,29 +590,37 @@ macro_rules! cons {
 
 pub(crate) use cons;
 
+impl<A> TupleOf<1> for (A,) {
+    type List = Cons<A, Nil>;
+}
+
 macro_rules! impl_columns_for_list {
-    ($($T:ident),+) => {
+    ($length:literal: $($T:ident),+) => {
         impl<$($T: Decode),+> Columns for cons!($($T),+) {
             type Row = ($($T,)+);
+        }
+
+        impl<$($T),+> TupleOf<$length> for ($($T,)+) {
+            type List = cons!($($T),+);
         }
     };
 }
 
-impl_columns_for_list!(A, B);
-impl_columns_for_list!(A, B, C);
-impl_columns_for_list!(A, B, C, D);
-impl_columns_for_list!(A, B, C, D, E);
-impl_columns_for_list!(A, B, C, D, E, F);
-impl_columns_for_list!(A, B, C, D, E, F, G);
-impl_columns_for_list!(A, B, C, D, E, F, G, H);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I, J);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I, J, K);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I, J, K, L);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I, J, K, L, M);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I, J, K, L, M, N);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
-impl_columns_for_list!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
+impl_columns_for_list!(2: A, B);
+impl_columns_for_list!(3: A, B, C);
+impl_columns_for_list!(4: A, B, C, D);
+impl_columns_for_list!(5: A, B, C, D, E);
+impl_columns_for_list!(6: A, B, C, D, E, F);
+impl_columns_for_list!(7: A, B, C, D, E, F, G);
+impl_columns_for_list!(8: A, B, C, D, E, F, G, H);
+impl_columns_for_list!(9: A, B, C, D, E, F, G, H, I);
+impl_columns_for_list!(10: A, B, C, D, E, F, G, H, I, J);
+impl_columns_for_list!(11: A, B, C, D, E, F, G, H, I, J, K);
+impl_columns_for_list!(12: A, B, C, D, E, F, G, H, I, J, K, L);
+impl_columns_for_list!(13: A, B, C, D, E, F, G, H, I, J, K, L, M);
+impl_columns_for_list!(14: A, B, C, D, E, F, G, H, I, J, K, L, M, N);
+impl_columns_for_list!(15: A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
+impl_columns_for_list!(16: A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
 
 impl NoColumns for Nil {}
 

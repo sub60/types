@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{One, Query, Schema, Write, sql, table, tables};
+use sub60_sql::{Query, Schema, Write, sql, table, tables};
 
 struct Users;
 
@@ -11,7 +11,7 @@ table!(users { id: i64, name: str, referrer: Option<i64> });
 
 tables!(Users: users);
 
-fn clear() -> Query<'static, Users, One<i64>, Write> {
+fn clear() -> impl Query<Write, Schema = Users, Output = i64> {
     sql!(DELETE FROM users).one()
 }
 
