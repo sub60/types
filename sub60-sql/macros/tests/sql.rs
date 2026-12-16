@@ -7,6 +7,7 @@ use sub60_sql::{
     JsonArray,
     One,
     Query,
+    Read,
     Schema,
     sql,
 };
@@ -260,6 +261,30 @@ fn batch_runs_queries_borrowing_for_different_lifetimes() {
     let name = String::from("john");
 
     assert_eq!(db.run_sync((user_count(), user_id(&name))).unwrap(), (1, 1));
+}
+
+#[test]
+fn batch_of_selects_only_reads() {
+    fn names_and_count()
+    -> impl Batch<Schema = Users, Effect = Read, Output = (Vec<String>, i64)>
+    {
+        (
+            sql!(SELECT name FROM users ORDER BY id).all(),
+            sql!(WITH n AS (SELECT id FROM users) SELECT count(*) FROM n).one(),
+        )
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert =
+        sql!(INSERT INTO users (id, name) VALUES (1, "john")).execute();
+
+    db.run_sync(insert).unwrap();
+
+    assert_eq!(
+        db.run_sync(names_and_count()).unwrap(),
+        (vec!["john".to_owned()], 1),
+    );
 }
 
 #[test]

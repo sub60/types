@@ -1,6 +1,7 @@
+use core::ops::ControlFlow;
 use std::collections::HashMap;
 
-use sqlparser::ast::{self, Spanned};
+use sqlparser::ast::{self, Spanned, Visit};
 use sqlparser::dialect::SQLiteDialect;
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Location, Span};
@@ -51,6 +52,8 @@ pub(crate) struct Inference {
     pub(crate) errors: Vec<(Location, &'static str)>,
     /// The statement's output columns, if the macro knows them.
     pub(crate) outputs: Option<Vec<Output>>,
+    /// Whether the statement only reads the database.
+    pub(crate) reads_only: bool,
     /// The terms of the scalar subqueries walked so far, keyed by their span.
     subqueries: HashMap<Span, Term>,
     /// The common table expressions in scope and their columns, if the macro
@@ -838,6 +841,8 @@ impl Inference {
     }
 
     fn statement(&mut self, statement: &ast::Statement) {
+        self.reads_only = reads_only(statement);
+
         match statement {
             ast::Statement::Query(query) => {
                 self.outputs = self.query(query, None);
@@ -1339,6 +1344,44 @@ fn placeholder(expr: &ast::Expr) -> Option<usize> {
         return None;
     };
     placeholder.strip_prefix('?')?.parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// Returns whether a statement only reads the database.
+fn reads_only(statement: &ast::Statement) -> bool {
+    /// A [`Visitor`](ast::Visitor) that stops at the first part of a query
+    /// that can write.
+    struct FindWrite;
+
+    impl ast::Visitor for FindWrite {
+        type Break = ();
+
+        fn pre_visit_select(
+            &mut self,
+            select: &ast::Select,
+        ) -> ControlFlow<()> {
+            // A `SELECT INTO` creates a table in some dialects.
+            if select.into.is_some() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        }
+
+        fn pre_visit_statement(
+            &mut self,
+            _: &ast::Statement,
+        ) -> ControlFlow<()> {
+            ControlFlow::Break(())
+        }
+    }
+
+    let ast::Statement::Query(query) = statement else { return false };
+
+    // We visit every node of the query instead of the places where a write is
+    // known to hide. The parser accepts writes in places like `FROM (INSERT …
+    // RETURNING …)` and `IN (DELETE … RETURNING …)`, and a place we missed
+    // would let a write pass as a read.
+    query.visit(&mut FindWrite).is_continue()
 }
 
 /// Returns the term of the column that a reference refers to.

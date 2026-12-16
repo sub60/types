@@ -9,7 +9,7 @@ proc-macro = true
 [dependencies]
 proc-macro2 = { workspace = true }
 quote = { workspace = true }
-sqlparser = { workspace = true }
+sqlparser = { workspace = true, features = ["visitor"] }
 syn = { workspace = true, features = ["full"] }
 
 [dev-dependencies]

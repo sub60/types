@@ -200,6 +200,8 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         return Err(error);
     }
 
+    let read_only = inference.reads_only.then(|| quote!(.read_only()));
+
     let Sql { fragments, binds, .. } = sql;
 
     let params = binds
@@ -220,6 +222,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 ::sub60_sql::Statement::new(&[#(#fragments),*], #params),
             )
             #with_columns
+            #read_only
         }
     })
 }

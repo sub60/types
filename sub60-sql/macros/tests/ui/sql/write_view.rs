@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{Execute, Query, Schema, sql, table, tables, view};
+use sub60_sql::{Execute, Query, Schema, Write, sql, table, tables, view};
 
 pub struct Users;
 
@@ -13,11 +13,11 @@ view!(pub names for Users = "CREATE VIEW names AS SELECT id, name FROM users");
 
 tables!(Users: users, names);
 
-fn rename() -> Query<'static, Users, Execute> {
+fn rename() -> Query<'static, Users, Execute, Write> {
     sql!(UPDATE names SET name = "jack").execute()
 }
 
-fn insert() -> Query<'static, Users, Execute> {
+fn insert() -> Query<'static, Users, Execute, Write> {
     sql!(INSERT INTO names VALUES (1, "john")).execute()
 }
 

@@ -1,15 +1,22 @@
 use core::iter::{self, Chain, Flatten, Once};
 use core::option;
 
-use crate::{Fetch, FetchError, Query, Row, Schema, Statement, ValueRef};
+use crate::query::RawStatement;
+use crate::{Fetch, FetchError, Query, Row, Schema, ValueRef};
 
 /// A trait for queries that run together in one transaction.
 pub trait Batch {
     type Output;
+
     type Schema: Schema;
-    type Statements<'s>: Iterator<Item = Statement<'s, Self::Schema>>
+
+    /// The batch's effect on the database, either [`Read`] or [`Write`].
+    type Effect: Effect;
+
+    type Statements<'s>: Iterator<Item = RawStatement<'s, Self::Schema>>
     where
         Self: 's;
+
     type Decoder: Decoder<Output = Self::Output>;
 
     /// Splits the batch into its statements and the decoder of their result
@@ -27,6 +34,19 @@ pub trait Batch {
         Map { inner: self, f }
     }
 }
+
+/// A trait for the effects that a [`Batch`] can have on the database.
+pub trait Effect {
+    /// The effect of two batches run together, one with this effect and one
+    /// with effect `E`.
+    type And<E: Effect>: Effect;
+}
+
+/// The [`Effect`] of a batch that only reads.
+pub enum Read {}
+
+/// The [`Effect`] of a batch that can write.
+pub enum Write {}
 
 /// A trait for building a batch's output from the result sets of its
 /// statements.
@@ -69,11 +89,20 @@ pub struct Map<I, F> {
     f: F,
 }
 
-impl<S: Schema, F: Fetch> Batch for Query<'_, S, F> {
+impl Effect for Read {
+    type And<E: Effect> = E;
+}
+
+impl Effect for Write {
+    type And<E: Effect> = Self;
+}
+
+impl<S: Schema, F: Fetch, E: Effect> Batch for Query<'_, S, F, E> {
     type Output = F::Output;
     type Schema = S;
+    type Effect = E;
     type Statements<'s>
-        = Once<Statement<'s, S>>
+        = Once<RawStatement<'s, S>>
     where
         Self: 's;
     type Decoder = F;
@@ -90,6 +119,7 @@ impl<S: Schema, F: Fetch> Batch for Query<'_, S, F> {
 impl<B: Batch, T, F: FnOnce(B::Output) -> T> Batch for Map<B, F> {
     type Output = T;
     type Schema = B::Schema;
+    type Effect = B::Effect;
     type Statements<'s>
         = B::Statements<'s>
     where
@@ -108,6 +138,7 @@ impl<B: Batch, T, F: FnOnce(B::Output) -> T> Batch for Map<B, F> {
 impl<B: Batch> Batch for Option<B> {
     type Output = Option<B::Output>;
     type Schema = B::Schema;
+    type Effect = B::Effect;
     type Statements<'s>
         = Flatten<option::IntoIter<B::Statements<'s>>>
     where
@@ -179,6 +210,11 @@ macro_rules! chain {
     ($iter:expr, $($rest:expr),+) => { $iter.chain(chain!($($rest),+)) };
 }
 
+macro_rules! and_type {
+    ($E:ty) => { $E };
+    ($E:ty, $($rest:ty),+) => { <$E as Effect>::And<and_type!($($rest),+)> };
+}
+
 macro_rules! impl_batch_for_tuple {
     ($First:ident $(, $Rest:ident)+) => {
         impl<$First, $($Rest),+> Batch for ($First, $($Rest,)+)
@@ -188,6 +224,7 @@ macro_rules! impl_batch_for_tuple {
         {
             type Output = ($First::Output, $($Rest::Output,)+);
             type Schema = $First::Schema;
+            type Effect = and_type!($First::Effect, $($Rest::Effect),+);
             type Statements<'s>
                 = chain_type!($First::Statements<'s>, $($Rest::Statements<'s>),+)
             where
@@ -246,7 +283,7 @@ impl_batch_for_tuple!(A, B, C, D, E, F, G, H);
 mod tests {
     use super::*;
     use crate::sqlite::{InMemorySqlite, InMemorySqliteError, Sqlite};
-    use crate::{Execute, Schema};
+    use crate::{Execute, Schema, Statement};
 
     const SCHEMA: &str = "
         CREATE TABLE users (
@@ -290,7 +327,7 @@ mod tests {
         )
         .execute();
 
-        let insert_mike: Option<Query<'_, Users, Execute>> = None;
+        let insert_mike: Option<Query<'_, Users, Execute, Write>> = None;
 
         let names =
             Statement::new(&["SELECT name FROM users"], ()).all::<String>();

@@ -1089,6 +1089,17 @@ version = "0.64.0"
 source = "git+https://github.com/noib3/datafusion-sqlparser-rs?branch=sqlite-cross-join-constraint#3c7c4a25dfd1f6614db237534849fbf61c2080a7"
 dependencies = [
  "log",
+ "sqlparser_derive",
+]
+
+[[package]]
+name = "sqlparser_derive"
+version = "0.7.0"
+source = "git+https://github.com/noib3/datafusion-sqlparser-rs?branch=sqlite-cross-join-constraint#3c7c4a25dfd1f6614db237534849fbf61c2080a7"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

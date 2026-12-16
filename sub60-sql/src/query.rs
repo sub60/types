@@ -4,20 +4,27 @@ use core::{error, fmt};
 
 use crate::params::Params;
 use crate::typing::{NoColumns, ReadInto, Unchecked};
-use crate::{DecodeError, FromRow, Schema, SqlDialect, Value};
+use crate::{DecodeError, FromRow, Read, Schema, SqlDialect, Value, Write};
 
-pub struct Statement<'a, S, C = Unchecked> {
+pub struct Statement<'a, S, C, E> {
+    raw: RawStatement<'a, S>,
+    /// The types of the statement's output columns.
+    columns: PhantomData<fn() -> C>,
+    /// The statement's effect on the database.
+    effect: PhantomData<fn() -> E>,
+}
+
+pub struct Query<'a, S, F, E = Read> {
+    statement: RawStatement<'a, S>,
+    fetch: F,
+    effect: PhantomData<fn() -> E>,
+}
+
+pub struct RawStatement<'a, S> {
     fragments: &'static [&'static str],
     location: &'static Location<'static>,
     params: Box<dyn Params + 'a>,
     schema: PhantomData<fn() -> S>,
-    /// The types of the statement's output columns.
-    columns: PhantomData<fn() -> C>,
-}
-
-pub struct Query<'a, S, F> {
-    statement: Statement<'a, S>,
-    fetch: F,
 }
 
 pub trait Fetch {
@@ -58,7 +65,7 @@ pub enum DecodeRowError {
     UnusedColumns { num_decoded: usize, num_unused: usize },
 }
 
-impl<'a, S: Schema> Statement<'a, S> {
+impl<'a, S: Schema> Statement<'a, S, Unchecked, Write> {
     /// Creates a statement from the SQL around its parameters and their
     /// values.
     #[track_caller]
@@ -77,71 +84,85 @@ impl<'a, S: Schema> Statement<'a, S> {
         );
 
         Self {
-            fragments,
-            location: Location::caller(),
-            params: Box::new(params),
-            schema: PhantomData,
+            raw: RawStatement {
+                fragments,
+                location: Location::caller(),
+                params: Box::new(params),
+                schema: PhantomData,
+            },
             columns: PhantomData,
+            effect: PhantomData,
         }
     }
 
     #[doc(hidden)]
-    pub fn with_columns<C>(self, _: C) -> Statement<'a, S, C> {
-        Statement {
-            fragments: self.fragments,
-            location: self.location,
-            params: self.params,
-            schema: PhantomData,
-            columns: PhantomData,
-        }
+    pub fn with_columns<C>(self, _: C) -> Statement<'a, S, C, Write> {
+        Statement { raw: self.raw, columns: PhantomData, effect: PhantomData }
     }
 }
 
-impl<'a, S: Schema, C> Statement<'a, S, C> {
+impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
     /// Turns the statement into a query returning every row.
-    pub fn all<R: FromRow>(self) -> Query<'a, S, All<R>>
+    pub fn all<R: FromRow>(self) -> Query<'a, S, All<R>, E>
     where
         C: ReadInto<R>,
     {
-        Query::new(self.unchecked(), All(PhantomData))
+        Query::new(self.raw, All(PhantomData))
     }
 
     /// Turns the statement into a query expecting no rows.
-    pub fn execute(self) -> Query<'a, S, Execute>
+    pub fn execute(self) -> Query<'a, S, Execute, E>
     where
         C: NoColumns,
     {
-        Query::new(self.unchecked(), Execute)
+        Query::new(self.raw, Execute)
     }
 
     /// Turns the statement into a query expecting exactly one row.
-    pub fn one<R: FromRow>(self) -> Query<'a, S, One<R>>
+    pub fn one<R: FromRow>(self) -> Query<'a, S, One<R>, E>
     where
         C: ReadInto<R>,
     {
-        Query::new(self.unchecked(), One(PhantomData))
+        Query::new(self.raw, One(PhantomData))
     }
 
     /// Turns the statement into a query expecting at most one row.
-    pub fn optional<R: FromRow>(self) -> Query<'a, S, Optional<R>>
+    pub fn optional<R: FromRow>(self) -> Query<'a, S, Optional<R>, E>
     where
         C: ReadInto<R>,
     {
-        Query::new(self.unchecked(), Optional(PhantomData))
+        Query::new(self.raw, Optional(PhantomData))
     }
 
-    /// The place in the source code where the statement was created.
-    #[cfg_attr(not(feature = "d1"), expect(dead_code))]
-    pub(crate) fn location(&self) -> &'static Location<'static> {
-        self.location
+    #[doc(hidden)]
+    pub fn read_only(self) -> Statement<'a, S, C, Read> {
+        Statement { raw: self.raw, columns: PhantomData, effect: PhantomData }
+    }
+}
+
+impl<'a, S, F, E> Query<'a, S, F, E> {
+    pub(crate) fn into_parts(self) -> (RawStatement<'a, S>, F) {
+        (self.statement, self.fetch)
     }
 
+    fn new(statement: RawStatement<'a, S>, fetch: F) -> Self {
+        Self { statement, fetch, effect: PhantomData }
+    }
+}
+
+impl<S: Schema> RawStatement<'_, S> {
     #[cfg_attr(
         not(any(feature = "d1", feature = "sqlite-in-memory")),
         expect(dead_code)
     )]
     pub(crate) fn encode_params<'s>(&'s self, f: &mut dyn FnMut(Value<'s>)) {
         self.params.encode(f);
+    }
+
+    /// The place in the source code where the statement was created.
+    #[cfg_attr(not(feature = "d1"), expect(dead_code))]
+    pub(crate) fn location(&self) -> &'static Location<'static> {
+        self.location
     }
 
     #[cfg_attr(
@@ -176,26 +197,6 @@ impl<'a, S: Schema, C> Statement<'a, S, C> {
         });
 
         sql
-    }
-
-    fn unchecked(self) -> Statement<'a, S> {
-        Statement {
-            fragments: self.fragments,
-            location: self.location,
-            params: self.params,
-            schema: PhantomData,
-            columns: PhantomData,
-        }
-    }
-}
-
-impl<'a, S, F> Query<'a, S, F> {
-    pub(crate) fn into_parts(self) -> (Statement<'a, S>, F) {
-        (self.statement, self.fetch)
-    }
-
-    fn new(statement: Statement<'a, S>, fetch: F) -> Self {
-        Self { statement, fetch }
     }
 }
 

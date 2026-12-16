@@ -8,12 +8,12 @@ error[E0277]: the statement returns no columns
    |
    = help: the trait `sub60_sql::typing::Columns` is not implemented for `sub60_sql::typing::Nil`
    = note: required for `sub60_sql::typing::Nil` to implement `sub60_sql::typing::ReadInto<_>`
-note: required by a bound in `Statement::<'a, S, C>::one`
+note: required by a bound in `Statement::<'a, S, C, E>::one`
   --> $WORKSPACE/sub60-sql/src/query.rs
    |
-   | impl<'a, S: Schema, C> Statement<'a, S, C> {
+   | impl<'a, S: Schema, C, E> Statement<'a, S, C, E> {
 ...
-   |     pub fn one<R: FromRow>(self) -> Query<'a, S, One<R>>
+   |     pub fn one<R: FromRow>(self) -> Query<'a, S, One<R>, E>
    |     where
    |         C: ReadInto<R>,
-   |            ^^^^^^^^^^^ required by this bound in `Statement::<'a, S, C>::one`
+   |            ^^^^^^^^^^^ required by this bound in `Statement::<'a, S, C, E>::one`

@@ -10,6 +10,7 @@ use crate::{
     Statement,
     Value,
     ValueRef,
+    Write,
 };
 
 /// The SQL type of a column whose values can have any type.
@@ -302,8 +303,8 @@ where
 
 pub fn in_schema<S>(
     _: PhantomData<S>,
-    statement: Statement<'_, S>,
-) -> Statement<'_, S> {
+    statement: Statement<'_, S, Unchecked, Write>,
+) -> Statement<'_, S, Unchecked, Write> {
     statement
 }
 
