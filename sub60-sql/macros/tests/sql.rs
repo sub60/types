@@ -863,6 +863,34 @@ fn bound_statement_is_the_body_of_a_cte() {
 }
 
 #[test]
+fn binds_run_in_the_order_they_are_written() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let order = core::cell::RefCell::new(Vec::new());
+
+    let push = |step: i64| {
+        order.borrow_mut().push(step);
+        step
+    };
+
+    let ids = sql!(
+        WITH
+            recent AS (SELECT id FROM users WHERE id >= {push(1)}),
+            named (id) AS ({ {
+                push(2);
+                sql!(SELECT id FROM users).all()
+            } })
+        SELECT r.id FROM recent AS r JOIN named AS n ON n.id = r.id
+        WHERE r.id <> {push(3)}
+    )
+    .all();
+
+    db.run_sync(ids).unwrap();
+
+    assert_eq!(order.into_inner(), [1, 2, 3]);
+}
+
+#[test]
 #[expect(clippy::too_many_lines)]
 fn outer_joins_make_columns_nullable() {
     let db = InMemorySqlite::new::<Users>(SCHEMA);

@@ -60,22 +60,25 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 
     let mut errors = Vec::new();
 
-    // We evaluate the query bound as a CTE's body before the checks and the
-    // other binds because their types can depend on the query's columns. As a
-    // result, a bind written before the CTE runs after the query.
-    let bound_queries = sql
+    // The binds are evaluated before the checks because the checks use the
+    // column types of the queries bound as CTE bodies.
+    let values = sql
         .binds
         .iter()
         .enumerate()
-        .filter(|(_, bind)| matches!(bind.kind, BindKind::Query))
         .map(|(index, bind)| {
-            let (statement, columns) = bound_query_bindings(index);
             let span = Span::mixed_site().located_at(bind.span);
-            let split_query = Ident::new("split_query", span);
             let expr = &bind.expr;
-            quote_spanned! {span=>
-                let (#statement, #columns) =
-                    ::sub60_sql::typing::#split_query(#schema, #expr);
+            if let BindKind::Query = bind.kind {
+                let (statement, columns) = bound_query_bindings(index);
+                let split_query = Ident::new("split_query", span);
+                quote_spanned! {span=>
+                    let (#statement, #columns) =
+                        ::sub60_sql::typing::#split_query(#schema, #expr);
+                }
+            } else {
+                let value = value_binding(index);
+                quote_spanned! {span=> let #value = #expr;}
             }
         })
         .collect::<Vec<_>>();
@@ -262,7 +265,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         .zip(bind_types)
         .enumerate()
         .map(|(index, (bind, ty))| match ty {
-            Some(ty) => bind.into_param(&ty),
+            Some(ty) => bind.into_param(index, &ty),
             None => {
                 let (statement, _) = bound_query_bindings(index);
                 quote!(#statement)
@@ -276,7 +279,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     Ok(quote! {
         {
             let #schema = ::core::marker::PhantomData;
-            #(#bound_queries)*
+            #(#values)*
             #(#checks)*
             ::sub60_sql::typing::in_schema(
                 #schema,
@@ -491,6 +494,11 @@ fn bound_column_binding(bind: usize, index: usize) -> Ident {
     Ident::new(&format!("query_{bind}_column_{index}"), Span::mixed_site())
 }
 
+/// Returns the name of the binding that holds the value of the bind at `bind`.
+fn value_binding(bind: usize) -> Ident {
+    Ident::new(&format!("value_{bind}"), Span::mixed_site())
+}
+
 /// Returns the names of the bindings that hold the statement of the query
 /// bound at `bind` and the tuple of its columns' types.
 fn bound_query_bindings(bind: usize) -> (Ident, Ident) {
@@ -628,8 +636,8 @@ pub(crate) fn name_type(name: &Ident) -> TokenStream {
 impl Bind {
     /// Turns the bind into the expression of its statement parameter. The value
     /// has to encode like the type in the `PhantomData` that `ty` builds.
-    fn into_param(self, ty: &TokenStream) -> TokenStream {
-        let Self { expr, kind, span, .. } = self;
+    fn into_param(self, index: usize, ty: &TokenStream) -> TokenStream {
+        let Self { kind, span, .. } = self;
 
         // The expansion around the bound expression is at the bind with the
         // hygiene of `call_at`'s tokens. Rustc reports a failed bound over the
@@ -637,7 +645,8 @@ impl Bind {
         // whole macro call when their hygiene differs.
         let span = Span::mixed_site().located_at(span);
         let expected = Ident::new("expected", span);
-        let value = Ident::new("value", span);
+        let mut value = value_binding(index);
+        value.set_span(span);
 
         if let BindKind::List = kind {
             quote_spanned! {span=>
@@ -645,7 +654,7 @@ impl Bind {
                     let #expected = #ty;
                     ::core::iter::Iterator::collect::<::sub60_sql::params::List<_>>(
                         ::core::iter::Iterator::inspect(
-                            ::core::iter::IntoIterator::into_iter(#expr),
+                            ::core::iter::IntoIterator::into_iter(#value),
                             |item| {
                                 use ::sub60_sql::typing::CheckType as _;
                                 item.check_type(#expected);
@@ -658,7 +667,6 @@ impl Bind {
             quote_spanned! {span=>
                 {
                     let #expected = #ty;
-                    let #value = #expr;
                     {
                         use ::sub60_sql::typing::CheckType as _;
                         #value.check_type(#expected);
