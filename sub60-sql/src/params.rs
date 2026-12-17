@@ -3,7 +3,7 @@
 //! A statement holds the values of `sql!`'s binds as they were written. It
 //! encodes them when it runs.
 
-use crate::{Encode, SqlType, Value};
+use crate::{Either, Encode, SqlType, Value};
 
 /// A trait for the values bound to a statement's parameters. The values form a
 /// list of nested pairs that ends in `()`.
@@ -51,6 +51,22 @@ impl<P: Params + ?Sized> Params for Box<P> {
 
     fn encode<'s>(&'s self, f: &mut dyn FnMut(Value<'s>)) {
         (**self).encode(f);
+    }
+}
+
+impl<L: Params, R: Params> Params for Either<L, R> {
+    fn each(&self, f: &mut dyn FnMut(&dyn Param)) {
+        match self {
+            Self::Left(left) => left.each(f),
+            Self::Right(right) => right.each(f),
+        }
+    }
+
+    fn encode<'s>(&'s self, f: &mut dyn FnMut(Value<'s>)) {
+        match self {
+            Self::Left(left) => left.encode(f),
+            Self::Right(right) => right.encode(f),
+        }
     }
 }
 

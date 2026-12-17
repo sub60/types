@@ -8,6 +8,7 @@ use crate::{
     Batch,
     DecodeError,
     Effect,
+    Either,
     FromRow,
     Read,
     Schema,
@@ -174,6 +175,17 @@ impl<S, F, E, P> Fetched<S, F, E, P> {
     }
 }
 
+impl<S, P> RawStatement<S, P> {
+    fn map_params<Q>(self, f: impl FnOnce(P) -> Q) -> RawStatement<S, Q> {
+        RawStatement {
+            fragments: self.fragments,
+            location: self.location,
+            params: f(self.params),
+            schema: PhantomData,
+        }
+    }
+}
+
 impl<S, P: Params> RawStatement<S, P> {
     /// Boxes the statement's parameters because the statements of a batch
     /// share one type.
@@ -213,6 +225,23 @@ impl<S: Schema, P: Params> RawStatement<S, P> {
         let mut sql = String::new();
         push_sql::<S::Dialect>(&mut sql, self.fragments, &self.params, &mut 0);
         sql
+    }
+}
+
+impl<E, L, R> Query<E> for Either<L, R>
+where
+    E: Effect,
+    L: Query<E>,
+    R: Query<E, Output = L::Output, Schema = L::Schema, Columns = L::Columns>,
+{
+    type Columns = L::Columns;
+    type Params = Either<L::Params, R::Params>;
+
+    fn into_raw(self) -> RawStatement<L::Schema, Self::Params> {
+        match self {
+            Self::Left(left) => left.into_raw().map_params(Either::Left),
+            Self::Right(right) => right.into_raw().map_params(Either::Right),
+        }
     }
 }
 
@@ -524,5 +553,46 @@ mod tests {
         .all::<String>();
 
         assert_eq!(db.run_sync(query).unwrap(), ["john", "jill"]);
+    }
+
+    #[test]
+    fn either_of_two_queries_binds_the_query_it_holds() {
+        let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+        let insert = Statement::new(
+            &["INSERT INTO users (id, name) VALUES (1, 'john'), (2, 'jack')"],
+            (),
+        )
+        .execute();
+
+        db.run_sync(insert).unwrap();
+
+        let count = |name: Option<&'static str>| {
+            let users = match name {
+                Some(name) => Either::Left(
+                    Statement::<Users, _, _, _>::new(
+                        &["SELECT id FROM users WHERE name = ", ""],
+                        (Single(name), ()),
+                    )
+                    .all::<i64>(),
+                ),
+                None => Either::Right(
+                    Statement::<Users, _, _, _>::new(
+                        &["SELECT id FROM users"],
+                        (),
+                    )
+                    .all::<i64>(),
+                ),
+            };
+
+            Statement::new(
+                &["WITH picked (id) AS (", ") SELECT count(*) FROM picked"],
+                (users.into_raw(), ()),
+            )
+            .one::<i64>()
+        };
+
+        assert_eq!(db.run_sync(count(Some("john"))).unwrap(), 1);
+        assert_eq!(db.run_sync(count(None)).unwrap(), 2);
     }
 }

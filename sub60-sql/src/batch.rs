@@ -84,6 +84,12 @@ pub trait Rows {
     fn next(&mut self) -> Option<Result<Self::Row<'_>, Self::Error>>;
 }
 
+/// One of two [batches](Batch) or [queries](crate::Query) with the same output.
+pub enum Either<L, R> {
+    Left(L),
+    Right(R),
+}
+
 /// A [`Batch`] whose output is transformed by a function.
 pub struct Map<I, F> {
     inner: I,
@@ -102,12 +108,58 @@ impl<S, T> Ready<S, T> {
     }
 }
 
+impl<L, R> Iterator for Either<L, R>
+where
+    L: Iterator,
+    R: Iterator<Item = L::Item>,
+{
+    type Item = L::Item;
+
+    fn next(&mut self) -> Option<L::Item> {
+        match self {
+            Self::Left(left) => left.next(),
+            Self::Right(right) => right.next(),
+        }
+    }
+}
+
 impl Effect for Read {
     type And<E: Effect> = E;
 }
 
 impl Effect for Write {
     type And<E: Effect> = Self;
+}
+
+impl<L, R> Batch for Either<L, R>
+where
+    L: Batch,
+    R: Batch<Output = L::Output, Schema = L::Schema, Effect = L::Effect>,
+{
+    type Output = L::Output;
+    type Schema = L::Schema;
+    type Effect = L::Effect;
+    type Statements<'s>
+        = Either<L::Statements<'s>, R::Statements<'s>>
+    where
+        Self: 's;
+    type Decoder = Either<L::Decoder, R::Decoder>;
+
+    fn split<'s>(self) -> (Self::Statements<'s>, Self::Decoder)
+    where
+        Self: 's,
+    {
+        match self {
+            Self::Left(left) => {
+                let (statements, decoder) = left.split();
+                (Either::Left(statements), Either::Left(decoder))
+            },
+            Self::Right(right) => {
+                let (statements, decoder) = right.split();
+                (Either::Right(statements), Either::Right(decoder))
+            },
+        }
+    }
 }
 
 impl<S: Schema, F: Fetch, E: Effect, P: Params> Batch for Fetched<S, F, E, P> {
@@ -182,6 +234,24 @@ impl<S: Schema, T> Batch for Ready<S, T> {
         Self: 's,
     {
         (iter::empty(), self)
+    }
+}
+
+impl<L, R> Decoder for Either<L, R>
+where
+    L: Decoder,
+    R: Decoder<Output = L::Output>,
+{
+    type Output = L::Output;
+
+    fn decode<S: ResultSets>(
+        self,
+        result_sets: &mut S,
+    ) -> Result<Self::Output, S::Error> {
+        match self {
+            Self::Left(left) => left.decode(result_sets),
+            Self::Right(right) => right.decode(result_sets),
+        }
     }
 }
 
@@ -412,5 +482,49 @@ mod tests {
             .map(|id| id.is_some());
 
         assert!(!db.run_sync(query).unwrap());
+    }
+
+    #[test]
+    fn either_runs_the_batch_it_holds() {
+        let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+        let insert = Statement::new(
+            &["INSERT INTO users (id, name) VALUES (1, 'john')"],
+            (),
+        )
+        .execute();
+
+        db.run_sync(insert).unwrap();
+
+        let name = |in_upper_case: bool| {
+            if in_upper_case {
+                Either::Left(
+                    Statement::new(&["SELECT upper(name) FROM users"], ())
+                        .one::<String>(),
+                )
+            } else {
+                Either::Right(
+                    Statement::new(&["SELECT name FROM users"], ())
+                        .one::<String>(),
+                )
+            }
+        };
+
+        assert_eq!(db.run_sync(name(true)).unwrap(), "JOHN");
+        assert_eq!(db.run_sync(name(false)).unwrap(), "john");
+    }
+
+    #[test]
+    fn ready_outputs_its_value_next_to_a_query() {
+        let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+        let names =
+            Statement::new(&["SELECT name FROM users"], ()).all::<String>();
+
+        assert_eq!(db.run_sync(Ready::new("john")).unwrap(), "john");
+        assert_eq!(
+            db.run_sync((Ready::new("john"), names)).unwrap(),
+            ("john", Vec::new()),
+        );
     }
 }

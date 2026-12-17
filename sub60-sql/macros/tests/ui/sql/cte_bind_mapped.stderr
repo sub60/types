@@ -9,16 +9,23 @@ error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<_, All<i64>, sub60_sql::
    | |_________- required by a bound introduced by this call
    |
    = help: the trait `Query` is not implemented for `sub60_sql::Map<sub60_sql::query::Fetched<_, All<i64>, sub60_sql::Read, ()>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>`
-help: the trait `Query<E>` is implemented for `sub60_sql::query::Fetched<S, F, E, P>`
+help: the following other types implement trait `Query<E>`
   --> $WORKSPACE/sub60-sql/src/query.rs
    |
+   | / impl<E, L, R> Query<E> for Either<L, R>
+   | | where
+   | |     E: Effect,
+   | |     L: Query<E>,
+   | |     R: Query<E, Output = L::Output, Schema = L::Schema, Columns = L::Columns>,
+   | |______________________________________________________________________________^ `Either<L, R>`
+...
    | / impl<S, F, E, P> Query<E> for Fetched<S, F, E, P>
    | | where
    | |     S: Schema,
    | |     F: Fetch,
    | |     E: Effect,
    | |     P: Params,
-   | |______________^
+   | |______________^ `sub60_sql::query::Fetched<S, F, E, P>`
 note: required by a bound in `sub60_sql::typing::split_query`
   --> $WORKSPACE/sub60-sql/src/typing.rs
    |
