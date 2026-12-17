@@ -187,6 +187,14 @@ impl Permission {
         }
     }
 
+    /// Returns the permission to do `action` on `resource` itself.
+    pub const fn on(action: Action, resource: AnyResourceId) -> Self {
+        Self {
+            operation: Operation { action, resource: resource.kind() },
+            within: resource,
+        }
+    }
+
     pub const fn operation(self) -> Operation {
         self.operation
     }
