@@ -1,5 +1,5 @@
-use core::iter::{self, Chain, Flatten, Once};
-use core::option;
+use core::marker::PhantomData;
+use core::{iter, option};
 
 use crate::params::Params;
 use crate::query::{BoxedStatement, Fetched};
@@ -90,6 +90,18 @@ pub struct Map<I, F> {
     f: F,
 }
 
+/// A [`Batch`] without statements that outputs the value it's created with.
+pub struct Ready<S, T> {
+    output: T,
+    schema: PhantomData<fn() -> S>,
+}
+
+impl<S, T> Ready<S, T> {
+    pub fn new(output: T) -> Self {
+        Self { output, schema: PhantomData }
+    }
+}
+
 impl Effect for Read {
     type And<E: Effect> = E;
 }
@@ -103,7 +115,7 @@ impl<S: Schema, F: Fetch, E: Effect, P: Params> Batch for Fetched<S, F, E, P> {
     type Schema = S;
     type Effect = E;
     type Statements<'s>
-        = Once<BoxedStatement<'s, S>>
+        = iter::Once<BoxedStatement<'s, S>>
     where
         Self: 's;
     type Decoder = F;
@@ -141,7 +153,7 @@ impl<B: Batch> Batch for Option<B> {
     type Schema = B::Schema;
     type Effect = B::Effect;
     type Statements<'s>
-        = Flatten<option::IntoIter<B::Statements<'s>>>
+        = iter::Flatten<option::IntoIter<B::Statements<'s>>>
     where
         Self: 's;
     type Decoder = Option<B::Decoder>;
@@ -152,6 +164,24 @@ impl<B: Batch> Batch for Option<B> {
     {
         let (statements, decoder) = self.map(Batch::split).unzip();
         (statements.into_iter().flatten(), decoder)
+    }
+}
+
+impl<S: Schema, T> Batch for Ready<S, T> {
+    type Output = T;
+    type Schema = S;
+    type Effect = Read;
+    type Statements<'s>
+        = iter::Empty<BoxedStatement<'s, S>>
+    where
+        Self: 's;
+    type Decoder = Self;
+
+    fn split<'s>(self) -> (Self::Statements<'s>, Self)
+    where
+        Self: 's,
+    {
+        (iter::empty(), self)
     }
 }
 
@@ -201,9 +231,17 @@ impl<D: Decoder, T, F: FnOnce(D::Output) -> T> Decoder for Map<D, F> {
     }
 }
 
+impl<S, T> Decoder for Ready<S, T> {
+    type Output = T;
+
+    fn decode<R: ResultSets>(self, _: &mut R) -> Result<T, R::Error> {
+        Ok(self.output)
+    }
+}
+
 macro_rules! chain_type {
     ($I:ty) => { $I };
-    ($I:ty, $($rest:ty),+) => { Chain<$I, chain_type!($($rest),+)> };
+    ($I:ty, $($rest:ty),+) => { iter::Chain<$I, chain_type!($($rest),+)> };
 }
 
 macro_rules! chain {

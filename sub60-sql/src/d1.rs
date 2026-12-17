@@ -148,7 +148,9 @@ impl Db for D1 {
                 locations.push(statement.location());
             }
 
-            let result_sets = if let [location] = *locations {
+            let result_sets = if locations.is_empty() {
+                Vec::new()
+            } else if let [location] = *locations {
                 let statement = prepared
                     .get(0)
                     .unchecked_into::<types::D1PreparedStatement>();

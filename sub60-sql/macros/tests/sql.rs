@@ -7,6 +7,7 @@ use sub60_sql::{
     JsonArray,
     Query,
     Read,
+    Ready,
     Schema,
     sql,
 };
@@ -888,6 +889,16 @@ fn binds_run_in_the_order_they_are_written() {
     db.run_sync(ids).unwrap();
 
     assert_eq!(order.into_inner(), [1, 2, 3]);
+}
+
+#[test]
+fn ready_batch_outputs_its_value_next_to_a_query() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    assert_eq!(db.run_sync(Ready::new("john")).unwrap(), "john");
+
+    let batch = (Ready::new("john"), sql!(SELECT count(*) FROM users).one());
+    assert_eq!(db.run_sync(batch).unwrap(), ("john", 0));
 }
 
 #[test]

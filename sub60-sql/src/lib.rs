@@ -25,7 +25,7 @@ pub mod sqlite;
 pub mod typing;
 mod value;
 
-pub use batch::{Batch, Effect, Map, Read, Write};
+pub use batch::{Batch, Effect, Map, Read, Ready, Write};
 pub use database::Database;
 pub use db::Db;
 pub use decode::{Decode, DecodeError};
