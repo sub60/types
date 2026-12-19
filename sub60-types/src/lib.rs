@@ -16,6 +16,7 @@ mod commit_sha;
 mod currency;
 mod cursor;
 mod email_address;
+mod etag;
 mod expiration;
 mod identity;
 mod invoice;
@@ -48,6 +49,7 @@ pub use commit_sha::{CommitSha, CommitShaFromStrError};
 pub use currency::{Currency, CurrencyFromStrError, Money};
 pub use cursor::Cursor;
 pub use email_address::{EmailAddress, EmailAddressFromStrError};
+pub use etag::{Etag, EtagFromStrError};
 pub use expiration::Expiration;
 pub use identity::{Identity, IdentityId};
 pub use invoice::{
