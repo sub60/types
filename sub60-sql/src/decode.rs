@@ -1,6 +1,7 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
+use core::num::NonZero;
 use core::{any, error, fmt};
 
 use crate::{SqlType, ValueRef};
@@ -77,9 +78,29 @@ impl Decode for u32 {
     type Sql<'r> = i64;
 
     fn decode(sql: i64) -> Result<Self, DecodeError> {
-        Self::try_from(sql).map_err(|_| DecodeError::new::<Self>(sql))
+        Self::try_from(sql)
+            .map_err(|err| DecodeError::new::<Self>(sql).with_source(err))
     }
 }
+
+macro_rules! impl_decode_for_nonzero {
+    ($($int:ty),+) => {$(
+        impl Decode for NonZero<$int> {
+            type Sql<'r> = i64;
+
+            fn decode(sql: i64) -> Result<Self, DecodeError> {
+                <$int>::try_from(sql)
+                    .map_err(Into::into)
+                    .and_then(Self::try_from)
+                    .map_err(|err| DecodeError::new::<Self>(sql).with_source(err))
+            }
+        }
+    )+};
+}
+
+impl_decode_for_nonzero!(
+    u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
+);
 
 impl Decode for String {
     type Sql<'r> = &'r str;

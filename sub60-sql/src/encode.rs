@@ -1,3 +1,5 @@
+use core::num::NonZero;
+
 use crate::SqlType;
 
 pub trait Encode {
@@ -42,6 +44,20 @@ impl Encode for u32 {
         i64::from(*self)
     }
 }
+
+macro_rules! impl_encode_for_nonzero {
+    ($($int:ty),+) => {$(
+        impl Encode for NonZero<$int> {
+            type Sql<'a> = i64;
+
+            fn encode(&self) -> i64 {
+                self.get().into()
+            }
+        }
+    )+};
+}
+
+impl_encode_for_nonzero!(u8, u16, u32, i8, i16, i32, i64);
 
 impl Encode for str {
     type Sql<'a> = &'a Self;
