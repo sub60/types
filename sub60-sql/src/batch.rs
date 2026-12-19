@@ -26,8 +26,7 @@ pub trait Batch {
     where
         Self: 's;
 
-    /// Returns new [`Batch`] whose output is `f` applied to this batch's
-    /// output.
+    /// Applies `f` once to the result of the whole batch.
     fn map<T, F: FnOnce(Self::Output) -> T>(self, f: F) -> Map<Self, F>
     where
         Self: Sized,
@@ -90,10 +89,10 @@ pub enum Either<L, R> {
     Right(R),
 }
 
-/// A [`Batch`] whose output is transformed by a function.
+/// Applies a function to the output of a projection or a batch.
 pub struct Map<I, F> {
-    inner: I,
-    f: F,
+    pub(crate) inner: I,
+    pub(crate) f: F,
 }
 
 /// A [`Batch`] without statements that outputs the value it's created with.
@@ -266,7 +265,7 @@ impl<F: Fetch> Decoder for F {
 
         let mut index = 0;
 
-        F::fetch(iter::from_fn(|| {
+        self.fetch(iter::from_fn(|| {
             let values = match rows.next()? {
                 Ok(values) => values,
                 Err(error) => return Some(Err(error)),

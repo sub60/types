@@ -1,10 +1,24 @@
+use crate::typing::Cons;
 use crate::{Decode, DecodeRowError, ValueRef};
 
 pub trait FromRow: Sized {
     /// The tuple of the types of the row's columns.
     type Columns;
 
+    /// The individual column types in SQL order followed by `Tail`.
+    type Prepend<Tail>;
+
     fn from_row(row: &mut Row<'_, '_>) -> Result<Self, DecodeRowError>;
+}
+
+/// Builds a Rust value from the decoded columns of one row.
+pub trait RowDecoder: Sized {
+    /// The column values before mapping.
+    type Row: FromRow;
+    /// The value after mapping.
+    type Output;
+
+    fn read(&self, row: Self::Row) -> Self::Output;
 }
 
 pub struct Row<'r, 'a> {
@@ -48,6 +62,7 @@ impl<'a> Row<'_, 'a> {
 
 impl<T: Decode> FromRow for T {
     type Columns = (T,);
+    type Prepend<Tail> = Cons<T, Tail>;
 
     fn from_row(row: &mut Row<'_, '_>) -> Result<Self, DecodeRowError> {
         row.column()
@@ -56,40 +71,12 @@ impl<T: Decode> FromRow for T {
 
 impl FromRow for () {
     type Columns = ();
+    type Prepend<Tail> = Tail;
 
     fn from_row(_: &mut Row<'_, '_>) -> Result<Self, DecodeRowError> {
         Ok(())
     }
 }
-
-macro_rules! impl_from_row_for_tuple {
-    ($($T:ident),+) => {
-        impl<$($T: FromRow),+> FromRow for ($($T,)+) {
-            type Columns = Self;
-
-            fn from_row(row: &mut Row<'_, '_>) -> Result<Self, DecodeRowError> {
-                Ok(($($T::from_row(row)?,)+))
-            }
-        }
-    };
-}
-
-impl_from_row_for_tuple!(A);
-impl_from_row_for_tuple!(A, B);
-impl_from_row_for_tuple!(A, B, C);
-impl_from_row_for_tuple!(A, B, C, D);
-impl_from_row_for_tuple!(A, B, C, D, E);
-impl_from_row_for_tuple!(A, B, C, D, E, F);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I, J);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I, J, K);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I, J, K, L);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M, N);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
-impl_from_row_for_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
 
 #[cfg(test)]
 mod tests {

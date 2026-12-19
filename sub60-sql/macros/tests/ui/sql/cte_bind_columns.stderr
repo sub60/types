@@ -4,42 +4,32 @@ error: name the columns of the bound statement after the CTE's name, like `users
 27 |     sql!(WITH n AS ({ named("john") }) SELECT id FROM n).all()
    |               ^
 
-error[E0277]: the bound query's `Columns` are `<impl Query + Batch<Schema = Users, Output = Vec<i64>> as Query>::Columns`, not a tuple of 1
+error[E0277]: the bound query's columns don't match the CTE
   --> tests/ui/sql/cte_bind_columns.rs:23:15
    |
 23 |     sql!(WITH n (id) AS ({ ids() }) SELECT id FROM n).all()
-   |               ^ the CTE names 1
+   |               ^ the CTE names 1, counting each projected column separately
    |
-   = help: the trait `sub60_sql::typing::TupleOf<1>` is not implemented for `<impl Query + Batch<Schema = Users, Output = Vec<i64>> as Query>::Columns`
-help: the trait `sub60_sql::typing::TupleOf<1>` is implemented for `(A,)`
-  --> $WORKSPACE/sub60-sql/src/typing.rs
-   |
-   | impl<A> TupleOf<1> for (A,) {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: the trait `sub60_sql::typing::Exposes<sub60_sql::typing::Cons<_, sub60_sql::typing::Nil>, 1>` is not implemented for `<impl Query + Batch<Schema = Users, Output = Vec<i64>> as Query>::Columns`
 note: required by a bound in `sub60_sql::typing::columns_of`
   --> $WORKSPACE/sub60-sql/src/typing.rs
    |
-   | pub fn columns_of<T: TupleOf<N, List = L>, L, const N: usize>(
-   |                      ^^^^^^^^^^^^^^^^^^^^ required by this bound in `columns_of`
+   | pub fn columns_of<T: Exposes<L, N>, L, const N: usize>(
+   |                      ^^^^^^^^^^^^^ required by this bound in `columns_of`
    = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the bound query's `Columns` are `(i64, String)`, not a tuple of 1
+error[E0277]: the bound query's columns don't match the CTE
   --> tests/ui/sql/cte_bind_columns.rs:31:15
    |
 31 |     sql!(WITH n (id) AS ({ named("john") }) SELECT id FROM n).all()
-   |               ^ the CTE names 1
+   |               ^ the CTE names 1, counting each projected column separately
    |
-   = help: the trait `sub60_sql::typing::TupleOf<1>` is not implemented for `(i64, String)`
-help: the trait `sub60_sql::typing::TupleOf<1>` is implemented for `(A,)`
-  --> $WORKSPACE/sub60-sql/src/typing.rs
-   |
-   | impl<A> TupleOf<1> for (A,) {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: the trait `sub60_sql::typing::Exposes<sub60_sql::typing::Cons<_, sub60_sql::typing::Nil>, 1>` is not implemented for `(i64, String)`
 note: required by a bound in `sub60_sql::typing::columns_of`
   --> $WORKSPACE/sub60-sql/src/typing.rs
    |
-   | pub fn columns_of<T: TupleOf<N, List = L>, L, const N: usize>(
-   |                      ^^^^^^^^^^^^^^^^^^^^ required by this bound in `columns_of`
+   | pub fn columns_of<T: Exposes<L, N>, L, const N: usize>(
+   |                      ^^^^^^^^^^^^^ required by this bound in `columns_of`
    = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `String` and `i64` have different SQL types

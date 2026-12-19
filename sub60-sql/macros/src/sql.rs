@@ -66,22 +66,8 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         .binds
         .iter()
         .enumerate()
-        .map(|(index, bind)| {
-            let span = Span::mixed_site().located_at(bind.span);
-            let expr = &bind.expr;
-            if let BindKind::Query = bind.kind {
-                let (statement, columns) = bound_query_bindings(index);
-                let split_query = Ident::new("split_query", span);
-                quote_spanned! {span=>
-                    let (#statement, #columns) =
-                        ::sub60_sql::typing::#split_query(#schema, #expr);
-                }
-            } else {
-                let value = value_binding(index);
-                quote_spanned! {span=> let #value = #expr;}
-            }
-        })
-        .collect::<Vec<_>>();
+        .map(|(index, bind)| bind.evaluate(index, &inference, &schema))
+        .collect::<syn::Result<Vec<_>>>()?;
 
     let mut checks = Vec::new();
 
@@ -93,7 +79,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     }
 
     for cte in &inference.bound_ctes {
-        let (_, tuple) = bound_query_bindings(cte.bind);
+        let (_, tuple) = bindings(cte.bind);
         let tuple = sql.binding_at(&tuple, cte.location);
         let span = Span::mixed_site().located_at(sql.span_at(cte.location));
         let columns_of = Ident::new("columns_of", span);
@@ -216,7 +202,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut bind_types = Vec::new();
 
     for (index, bind) in sql.binds.iter().enumerate() {
-        if let BindKind::Query = bind.kind {
+        if let BindKind::Query | BindKind::Projection(_) = bind.kind {
             bind_types.push(None);
             continue;
         }
@@ -267,8 +253,8 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         .map(|(index, (bind, ty))| match ty {
             Some(ty) => bind.into_param(index, &ty),
             None => {
-                let (statement, _) = bound_query_bindings(index);
-                quote!(#statement)
+                let (fragment, _) = bindings(index);
+                quote!(#fragment)
             },
         })
         .collect::<Vec<_>>()
@@ -289,6 +275,29 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             #read_only
         }
     })
+}
+
+/// Returns the identifier named `name`, raw if `name` is a Rust keyword, or
+/// `None` if no identifier has that name.
+pub(crate) fn identifier(name: &str, span: Span) -> Option<Ident> {
+    if is_ident(name) {
+        Some(Ident::new(name, span))
+    } else if is_ident(&format!("r#{name}")) {
+        Some(Ident::new_raw(name, span))
+    } else {
+        None
+    }
+}
+
+/// Spells a name as a tuple type with one `Char` per character.
+pub(crate) fn name_type(name: &Ident) -> TokenStream {
+    let chars = name
+        .unraw()
+        .to_string()
+        .chars()
+        .map(Literal::character)
+        .collect::<Vec<_>>();
+    quote! { (#(::sub60_sql::typing::Char<#chars>,)*) }
 }
 
 fn is_ident(name: &str) -> bool {
@@ -316,18 +325,6 @@ fn call_at(
             let #right_binding = #right;
             ::sub60_sql::typing::#function(#left_binding, #right_binding)
         }
-    }
-}
-
-/// Returns the identifier named `name`, raw if `name` is a Rust keyword, or
-/// `None` if no identifier has that name.
-pub(crate) fn identifier(name: &str, span: Span) -> Option<Ident> {
-    if is_ident(name) {
-        Some(Ident::new(name, span))
-    } else if is_ident(&format!("r#{name}")) {
-        Some(Ident::new_raw(name, span))
-    } else {
-        None
     }
 }
 
@@ -499,12 +496,11 @@ fn value_binding(bind: usize) -> Ident {
     Ident::new(&format!("value_{bind}"), Span::mixed_site())
 }
 
-/// Returns the names of the bindings that hold the statement of the query
-/// bound at `bind` and the tuple of its columns' types.
-fn bound_query_bindings(bind: usize) -> (Ident, Ident) {
+/// Returns the variable names for the SQL fragment and its columns.
+fn bindings(bind: usize) -> (Ident, Ident) {
     (
-        Ident::new(&format!("query_{bind}"), Span::mixed_site()),
-        Ident::new(&format!("query_{bind}_columns"), Span::mixed_site()),
+        Ident::new(&format!("fragment_{bind}"), Span::mixed_site()),
+        Ident::new(&format!("columns_{bind}"), Span::mixed_site()),
     )
 }
 
@@ -600,6 +596,8 @@ enum BindKind {
     Single,
     /// One parameter per item of the bind's list.
     List,
+    /// A group of columns in the SELECT list.
+    Projection(Aliases),
     /// A query whose SQL takes the place of a CTE's body.
     Query,
 }
@@ -622,18 +620,107 @@ enum TypeAnnotation {
     Type(Type),
 }
 
-/// Spells a name as a tuple type with one `Char` per character.
-pub(crate) fn name_type(name: &Ident) -> TokenStream {
-    let chars = name
-        .unraw()
-        .to_string()
-        .chars()
-        .map(Literal::character)
-        .collect::<Vec<_>>();
-    quote! { (#(::sub60_sql::typing::Char<#chars>,)*) }
+enum Aliases {
+    Table(Ident),
+    Tuple(Vec<Self>),
+}
+
+impl Aliases {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        if !input.peek(syn::token::Paren) {
+            return Ok(Self::Table(input.call(Ident::parse_any)?));
+        }
+
+        let content;
+        syn::parenthesized!(content in input);
+        let aliases = content.parse_terminated(Self::parse, Token![,])?;
+        if aliases.is_empty() {
+            return Err(content.error("expected a table alias"));
+        }
+
+        Ok(Self::Tuple(aliases.into_iter().collect()))
+    }
+
+    fn resolve(
+        &self,
+        inference: &infer::Inference,
+        schema: &Ident,
+        names: &mut Vec<String>,
+    ) -> syn::Result<TokenStream> {
+        match self {
+            Self::Table(alias) => {
+                let name = alias.unraw().to_string();
+                let span = alias.span();
+                let (table, nullable) = inference
+                    .projection_source(&name)
+                    .map_err(|message| syn::Error::new(span, message))?;
+                let table = identifier(table, span).ok_or_else(|| {
+                    syn::Error::new(span, "invalid table name")
+                })?;
+                let table = table_type(&table, span, schema);
+
+                names.push(name);
+                if nullable {
+                    Ok(quote!(::sub60_sql::typing::nullable_table(#table)))
+                } else {
+                    Ok(table)
+                }
+            },
+            Self::Tuple(aliases) => {
+                let tables = aliases
+                    .iter()
+                    .map(|alias| alias.resolve(inference, schema, names))
+                    .collect::<syn::Result<Vec<_>>>()?;
+
+                Ok(quote!((#(#tables,)*)))
+            },
+        }
+    }
 }
 
 impl Bind {
+    fn evaluate(
+        &self,
+        index: usize,
+        inference: &infer::Inference,
+        schema: &Ident,
+    ) -> syn::Result<TokenStream> {
+        let span = Span::mixed_site().located_at(self.span);
+        let expr = &self.expr;
+
+        Ok(match &self.kind {
+            BindKind::Single | BindKind::List => {
+                let value = value_binding(index);
+                quote_spanned! {span=> let #value = #expr;}
+            },
+            BindKind::Query => {
+                let (statement, columns) = bindings(index);
+                let split_query = Ident::new("split_query", span);
+                quote_spanned! {span=>
+                    let (#statement, #columns) =
+                        ::sub60_sql::typing::#split_query(#schema, #expr);
+                }
+            },
+            BindKind::Projection(aliases) => {
+                if !inference.projection_slots.contains(&index) {
+                    return Err(syn::Error::new(
+                        self.span,
+                        "a projection must be a whole item of the outer SELECT",
+                    ));
+                }
+
+                let mut names = Vec::new();
+                let sources = aliases.resolve(inference, schema, &mut names)?;
+                let (param, row) = bindings(index);
+                quote_spanned! {span=>
+                    let (#param, #row) = ::sub60_sql::typing::project(
+                        #sources, &[#(#names),*], #index, #expr,
+                    );
+                }
+            },
+        })
+    }
+
     /// Turns the bind into the expression of its statement parameter. The value
     /// has to encode like the type in the `PhantomData` that `ty` builds.
     fn into_param(self, index: usize, ty: &TokenStream) -> TokenStream {
@@ -675,6 +762,54 @@ impl Bind {
                 }
             }
         }
+    }
+
+    fn parse(group: &Group) -> syn::Result<Self> {
+        let span = group.span();
+
+        let parser = |input: ParseStream<'_>| {
+            if input.peek2(Token![=>]) {
+                let aliases = Aliases::parse(input)?;
+                input.parse::<Token![=>]>()?;
+                return Ok(Self {
+                    expr: input.parse()?,
+                    kind: BindKind::Projection(aliases),
+                    annotation: None,
+                    span,
+                });
+            }
+
+            let kind = if input.peek(Token![..]) {
+                input.parse::<Token![..]>()?;
+                BindKind::List
+            } else {
+                BindKind::Single
+            };
+
+            let expr = input.parse::<Expr>()?;
+            let annotation = if input.is_empty() {
+                None
+            } else {
+                input.parse::<Token![:]>()?;
+                if input.peek(syn::Ident) && input.peek2(Token![.]) {
+                    let table = input.parse::<Ident>()?;
+                    input.parse::<Token![.]>()?;
+                    let column = input.parse::<Ident>()?;
+                    Some(TypeAnnotation::Column(table, column))
+                } else {
+                    Some(TypeAnnotation::Type(input.parse()?))
+                }
+            };
+
+            Ok(Self { expr, kind, annotation, span })
+        };
+
+        parser.parse2(group.stream()).map_err(|error| {
+            syn::Error::new(
+                span,
+                format!("expected an expression to bind: {error}"),
+            )
+        })
     }
 }
 
@@ -777,15 +912,30 @@ impl Sql {
             }
         }
 
-        let mut list = quote!(::sub60_sql::typing::Nil);
+        let mut decoders = Vec::new();
 
-        for (output, annotation) in outputs.into_iter().zip(annotations).rev() {
+        for (output, annotation) in outputs.into_iter().zip(annotations) {
             let span = self.span_at(output.span.start);
             if let Term::Wildcard = output.term {
                 errors.push(syn::Error::new(
                     span,
                     "list the columns instead of using `*`",
                 ));
+                continue;
+            }
+
+            if let Term::Bind(index) = output.term
+                && let Some(Bind { kind: BindKind::Projection(_), .. }) =
+                    self.binds.get(index)
+            {
+                if let Some(annotation) = annotation {
+                    return Err(syn::Error::new(
+                        annotation.span,
+                        "use .read_as() on the projected column",
+                    ));
+                }
+                let (_, row) = bindings(index);
+                decoders.push(quote!(#row));
                 continue;
             }
 
@@ -803,7 +953,7 @@ impl Sql {
                 },
                 (None, Some(annotation)) => {
                     let ty = &annotation.ty;
-                    quote!(::core::marker::PhantomData::<#ty>)
+                    quote!(::sub60_sql::typing::scalar::<#ty>())
                 },
                 (None, None) => {
                     errors.push(syn::Error::new(
@@ -814,7 +964,7 @@ impl Sql {
                     continue;
                 },
             };
-            list = quote!(::sub60_sql::typing::Cons(#column, #list));
+            decoders.push(column);
         }
 
         match errors.into_iter().reduce(|mut all, error| {
@@ -822,7 +972,11 @@ impl Sql {
             all
         }) {
             Some(errors) => Err(errors),
-            None => Ok(list),
+            None => Ok(match decoders.as_slice() {
+                [] => quote!(::sub60_sql::Execute),
+                [one] => one.clone(),
+                _ => quote!((#(#decoders,)*)),
+            }),
         }
     }
 
@@ -977,7 +1131,6 @@ impl Sql {
         Ok(())
     }
 
-    #[expect(clippy::too_many_lines)]
     fn push_hole(&mut self, group: &Group) -> syn::Result<()> {
         let mut tokens = group.stream().into_iter().peekable();
 
@@ -999,44 +1152,7 @@ impl Sql {
             return Ok(());
         }
 
-        let is_list = match (tokens.next(), tokens.peek()) {
-            (Some(TokenTree::Punct(first)), Some(TokenTree::Punct(second)))
-                if first.as_char() == '.'
-                    && first.spacing() == Spacing::Joint
-                    && second.as_char() == '.' =>
-            {
-                tokens.next();
-                true
-            },
-            _ => false,
-        };
-
-        let stream = if is_list { tokens.collect() } else { group.stream() };
-
-        let parser = |input: ParseStream<'_>| {
-            let expr = input.parse::<Expr>()?;
-            if input.is_empty() {
-                return Ok((expr, None));
-            }
-            input.parse::<Token![:]>()?;
-            let is_column = input.peek(syn::Ident) && input.peek2(Token![.]);
-            let annotation = if is_column {
-                let table = input.parse::<Ident>()?;
-                input.parse::<Token![.]>()?;
-                let column = input.parse::<Ident>()?;
-                TypeAnnotation::Column(table, column)
-            } else {
-                TypeAnnotation::Type(input.parse::<Type>()?)
-            };
-            Ok((expr, Some(annotation)))
-        };
-
-        let (expr, annotation) = parser.parse2(stream).map_err(|error| {
-            syn::Error::new(
-                group.span(),
-                format!("expected an expression to bind: {error}"),
-            )
-        })?;
+        let bind = Bind::parse(group)?;
 
         if !self.is_empty && !self.glue_next {
             self.current().push(' ');
@@ -1045,12 +1161,7 @@ impl Sql {
 
         self.pieces.push((self.text.len(), group.span()));
         self.text.push_str(&format!("?{}", self.binds.len() + 1));
-        self.binds.push(Bind {
-            expr,
-            kind: if is_list { BindKind::List } else { BindKind::Single },
-            annotation,
-            span: group.span(),
-        });
+        self.binds.push(bind);
         self.fragments.push(String::new());
         self.is_empty = false;
         self.glue_next = false;

@@ -1,4 +1,4 @@
-error[E0271]: type mismatch resolving `<(Fetched<Users, Execute, Write, ()>, Fetched<Users, One<i64>, Read, ()>) as Batch>::Effect == Read`
+error[E0271]: type mismatch resolving `<(Fetched<Users, Execute, Write, ()>, Fetched<Users, One<Identity<i64>>, Read, ()>) as Batch>::Effect == Read`
   --> tests/ui/sql/write_as_read.rs:14:18
    |
 14 | fn add_john() -> impl Batch<Schema = Users, Effect = Read, Output = ((), i64)> {
@@ -35,23 +35,23 @@ note: the method call chain might not have had the expected associated types
 23 | |         WITH john AS (SELECT id, name FROM users WHERE name = "john")
 24 | |         INSERT INTO users (id, name) SELECT id + 1, name FROM john
 25 | |     )
-   | |_____- this expression has type `Statement<Users, Nil, Write, ()>`
+   | |_____- this expression has type `Statement<Users, Execute, Write, ()>`
 26 |       .execute()
    |        ^^^^^^^^^ `Batch::Effect` is `Write` here
 
-error[E0277]: `sub60_sql::query::Fetched<Users, One<i64>, sub60_sql::Write, ()>` isn't a single statement with effect `sub60_sql::Read`
+error[E0277]: `sub60_sql::query::Fetched<Users, One<sub60_sql::typing::Identity<i64>>, sub60_sql::Write, ()>` isn't a single statement with effect `sub60_sql::Read`
   --> tests/ui/sql/write_as_read.rs:29:23
    |
 29 |   fn count_deleted() -> impl Query<Schema = Users, Output = i64> {
-   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Query` is not implemented for `sub60_sql::query::Fetched<Users, One<i64>, sub60_sql::Write, ()>`
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Query` is not implemented for `sub60_sql::query::Fetched<Users, One<sub60_sql::typing::Identity<i64>>, sub60_sql::Write, ()>`
 30 | /     sql!(
 31 | |         SELECT count(*) FROM users
 32 | |         WHERE id IN (DELETE FROM users RETURNING id)
 33 | |     )
 34 | |     .one()
-   | |__________- return type was inferred to be `sub60_sql::query::Fetched<_, One<_>, sub60_sql::Write, ()>` here
+   | |__________- return type was inferred to be `sub60_sql::query::Fetched<_, One<sub60_sql::typing::Identity<_>>, sub60_sql::Write, ()>` here
    |
-help: the trait `Query<sub60_sql::Read>` is not implemented for `sub60_sql::query::Fetched<Users, One<i64>, sub60_sql::Write, ()>`
+help: the trait `Query<sub60_sql::Read>` is not implemented for `sub60_sql::query::Fetched<Users, One<sub60_sql::typing::Identity<i64>>, sub60_sql::Write, ()>`
       but trait `Query<sub60_sql::Write>` is implemented for it
   --> $WORKSPACE/sub60-sql/src/query.rs
    |
@@ -70,6 +70,6 @@ note: the method call chain might not have had the expected associated types
 31 | |         SELECT count(*) FROM users
 32 | |         WHERE id IN (DELETE FROM users RETURNING id)
 33 | |     )
-   | |_____- this expression has type `Statement<Users, Cons<i64, Nil>, Write, ()>`
+   | |_____- this expression has type `Statement<Users, Identity<i64>, Write, ()>`
 34 |       .one()
    |        ^^^^^ `Batch::Effect` is `Write` here

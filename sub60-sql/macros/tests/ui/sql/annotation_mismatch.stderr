@@ -8,5 +8,5 @@ error[E0277]: a column of type `str` can't be read into `i64`
 note: required by a bound in `sub60_sql::typing::read_as`
   --> $WORKSPACE/sub60-sql/src/typing.rs
    |
-   | pub fn read_as<R: ReadsColumn<C>, C: ?Sized>(
+   | pub fn read_as<R: ReadsColumn<C>, C: ?Sized>(_: PhantomData<C>) -> Identity<R> {
    |                   ^^^^^^^^^^^^^^ required by this bound in `read_as`

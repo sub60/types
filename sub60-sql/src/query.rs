@@ -2,6 +2,7 @@ use core::marker::PhantomData;
 use core::panic::Location;
 use core::{error, fmt};
 
+use crate::from_row::RowDecoder;
 use crate::params::{Param, ParamSql, Params};
 use crate::typing::{NoColumns, ReadInto, Unchecked};
 use crate::{
@@ -21,8 +22,8 @@ pub(crate) type BoxedStatement<'s, S> = RawStatement<S, Box<dyn Params + 's>>;
 
 pub struct Statement<S, C, E, P> {
     raw: RawStatement<S, P>,
-    /// The types of the statement's output columns.
-    columns: PhantomData<fn() -> C>,
+    /// The decoder for one row.
+    columns: C,
     /// The statement's effect on the database.
     effect: PhantomData<fn() -> E>,
 }
@@ -45,7 +46,7 @@ pub struct RawStatement<S, P> {
     message = "`{Self}` isn't a single statement with effect `{E}`"
 )]
 pub trait Query<E: Effect = Read>: Batch<Effect = E> {
-    /// The tuple of the types of the statement's columns.
+    /// The Rust types of the selected columns before mapping.
     type Columns;
 
     #[doc(hidden)]
@@ -57,22 +58,22 @@ pub trait Query<E: Effect = Read>: Batch<Effect = E> {
 
 pub trait Fetch {
     type Row: FromRow;
-
     type Output;
 
     fn fetch<E: From<FetchError>>(
+        self,
         rows: impl Iterator<Item = Result<Self::Row, E>>,
     ) -> Result<Self::Output, E>;
 }
 
 /// A [`Fetch`] expecting exactly one row.
-pub struct One<R>(PhantomData<fn() -> R>);
+pub struct One<R>(R);
 
 /// A [`Fetch`] expecting at most one row.
-pub struct Optional<R>(PhantomData<fn() -> R>);
+pub struct Optional<R>(R);
 
 /// A [`Fetch`] returning every row.
-pub struct All<R>(PhantomData<fn() -> R>);
+pub struct All<R>(R);
 
 /// A [`Fetch`] expecting no rows.
 pub struct Execute;
@@ -115,24 +116,24 @@ impl<S: Schema, P: Params> Statement<S, Unchecked, Write, P> {
                 params,
                 schema: PhantomData,
             },
-            columns: PhantomData,
+            columns: Unchecked,
             effect: PhantomData,
         }
     }
 
     #[doc(hidden)]
-    pub fn with_columns<C>(self, _: C) -> Statement<S, C, Write, P> {
-        Statement { raw: self.raw, columns: PhantomData, effect: PhantomData }
+    pub fn with_columns<C>(self, columns: C) -> Statement<S, C, Write, P> {
+        Statement { raw: self.raw, columns, effect: PhantomData }
     }
 }
 
 impl<S: Schema, C, E, P> Statement<S, C, E, P> {
     /// Turns the statement into a query returning every row.
-    pub fn all<R: FromRow>(self) -> Fetched<S, All<R>, E, P>
+    pub fn all<R>(self) -> Fetched<S, All<C::Reader>, E, P>
     where
         C: ReadInto<R>,
     {
-        Fetched::new(self.raw, All(PhantomData))
+        Fetched::new(self.raw, All(self.columns.reader()))
     }
 
     /// Turns the statement into a query expecting no rows.
@@ -144,24 +145,24 @@ impl<S: Schema, C, E, P> Statement<S, C, E, P> {
     }
 
     /// Turns the statement into a query expecting exactly one row.
-    pub fn one<R: FromRow>(self) -> Fetched<S, One<R>, E, P>
+    pub fn one<R>(self) -> Fetched<S, One<C::Reader>, E, P>
     where
         C: ReadInto<R>,
     {
-        Fetched::new(self.raw, One(PhantomData))
+        Fetched::new(self.raw, One(self.columns.reader()))
     }
 
     /// Turns the statement into a query expecting at most one row.
-    pub fn optional<R: FromRow>(self) -> Fetched<S, Optional<R>, E, P>
+    pub fn optional<R>(self) -> Fetched<S, Optional<C::Reader>, E, P>
     where
         C: ReadInto<R>,
     {
-        Fetched::new(self.raw, Optional(PhantomData))
+        Fetched::new(self.raw, Optional(self.columns.reader()))
     }
 
     #[doc(hidden)]
     pub fn read_only(self) -> Statement<S, C, Read, P> {
-        Statement { raw: self.raw, columns: PhantomData, effect: PhantomData }
+        Statement { raw: self.raw, columns: self.columns, effect: PhantomData }
     }
 }
 
@@ -270,41 +271,46 @@ impl<S, P: Params> Param for RawStatement<S, P> {
     }
 }
 
-impl<R: FromRow> Fetch for One<R> {
-    type Row = R;
-    type Output = R;
+impl<R: RowDecoder> Fetch for One<R> {
+    type Row = R::Row;
+    type Output = R::Output;
 
     fn fetch<E: From<FetchError>>(
-        rows: impl Iterator<Item = Result<R, E>>,
-    ) -> Result<R, E> {
-        Optional::<R>::fetch(rows)?.ok_or_else(|| FetchError::MissingRow.into())
+        self,
+        rows: impl Iterator<Item = Result<Self::Row, E>>,
+    ) -> Result<R::Output, E> {
+        Optional(self.0)
+            .fetch(rows)?
+            .ok_or_else(|| FetchError::MissingRow.into())
     }
 }
 
-impl<R: FromRow> Fetch for Optional<R> {
-    type Row = R;
-    type Output = Option<R>;
+impl<R: RowDecoder> Fetch for Optional<R> {
+    type Row = R::Row;
+    type Output = Option<R::Output>;
 
     fn fetch<E: From<FetchError>>(
-        mut rows: impl Iterator<Item = Result<R, E>>,
-    ) -> Result<Option<R>, E> {
+        self,
+        mut rows: impl Iterator<Item = Result<Self::Row, E>>,
+    ) -> Result<Option<R::Output>, E> {
         let Some(row) = rows.next().transpose()? else { return Ok(None) };
 
         match rows.next().transpose()? {
-            None => Ok(Some(row)),
+            None => Ok(Some(self.0.read(row))),
             Some(_) => Err(FetchError::UnexpectedRow.into()),
         }
     }
 }
 
-impl<R: FromRow> Fetch for All<R> {
-    type Row = R;
-    type Output = Vec<R>;
+impl<R: RowDecoder> Fetch for All<R> {
+    type Row = R::Row;
+    type Output = Vec<R::Output>;
 
     fn fetch<E: From<FetchError>>(
-        rows: impl Iterator<Item = Result<R, E>>,
-    ) -> Result<Vec<R>, E> {
-        rows.collect()
+        self,
+        rows: impl Iterator<Item = Result<Self::Row, E>>,
+    ) -> Result<Vec<R::Output>, E> {
+        rows.map(|row| row.map(|row| self.0.read(row))).collect()
     }
 }
 
@@ -313,6 +319,7 @@ impl Fetch for Execute {
     type Output = ();
 
     fn fetch<E: From<FetchError>>(
+        self,
         mut rows: impl Iterator<Item = Result<(), E>>,
     ) -> Result<(), E> {
         match rows.next().transpose()? {
@@ -404,6 +411,30 @@ fn push_sql<D: SqlDialect>(
                     *index += 1;
                 }
             },
+            ParamSql::Projection(fields) => {
+                use core::fmt::Write as _;
+
+                // We give each projected column a unique alias because D1
+                // batches return rows as objects keyed by column name.
+                // Otherwise columns with the same name would overwrite each
+                // other.
+                //
+                // TODO: remove these aliases once Cloudflare stabilizes D1's
+                // JSRPC binding API and we use it to read batch results by
+                // position.
+                let slot = fields.slot;
+                let mut index = 0;
+                (fields.columns)(&mut |source, name| {
+                    let alias = fields.aliases[source];
+                    if index != 0 {
+                        sql.push_str(", ");
+                    }
+
+                    write!(sql, r#""{alias}"."{name}" AS "p{slot}.{index}""#)
+                        .expect("writing to a String can't fail");
+                    index += 1;
+                });
+            },
             ParamSql::Statement {
                 fragments: statement_fragments,
                 params: statement_params,
@@ -440,6 +471,21 @@ mod tests {
 
     impl Schema for Users {
         type Dialect = Sqlite;
+    }
+
+    crate::table!(users { id: i64, name: str });
+    crate::tables!(Users: users);
+
+    #[test]
+    fn projections_keep_column_names_distinct_without_consuming_parameters() {
+        let stmt: Statement<Users, _, _, _> = crate::sql!(
+            SELECT {u => (users::id, users::id)}, {u => users::name}
+            FROM users AS u WHERE u.id = {5i64}
+        );
+        assert_eq!(
+            stmt.raw.to_sql(),
+            r#"SELECT "u"."id" AS "p0.0", "u"."id" AS "p0.1", "u"."name" AS "p1.0" FROM users AS u WHERE u.id = ?1"#,
+        );
     }
 
     #[test]

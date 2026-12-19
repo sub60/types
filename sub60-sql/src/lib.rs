@@ -16,11 +16,13 @@ mod from_row;
 mod json;
 #[doc(hidden)]
 pub mod params;
+mod projection;
 mod query;
 mod schema;
 mod sql_dialect;
 mod sql_type;
 pub mod sqlite;
+mod tuple;
 #[doc(hidden)]
 pub mod typing;
 mod value;
@@ -32,6 +34,7 @@ pub use decode::{Decode, DecodeError};
 pub use encode::{Encode, Hex};
 pub(crate) use from_row::{FromRow, Row};
 pub use json::JsonArray;
+pub use projection::{Column, PerAlias, Projection, per_alias};
 pub use query::{
     All,
     DecodeRowError,

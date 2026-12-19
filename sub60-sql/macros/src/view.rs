@@ -43,15 +43,16 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         };
         let column = identifier(&column, sql.span())
             .ok_or_else(|| error("a column's name isn't a Rust identifier"))?;
-        let column = name_type(&column);
         let ty = term_type(&output.term, &schema)
             .unwrap_or_else(|| quote!(::sub60_sql::Any));
-        impls.push(quote! {
-            impl ::sub60_sql::typing::HasColumn<#column> for #name {
-                type Type = #ty;
-                type Access = ::sub60_sql::typing::ReadOnly;
-            }
-        });
+
+        impls.push(crate::table::column(
+            &visibility,
+            &name,
+            &column,
+            &ty,
+            true,
+        ));
     }
 
     // The view has no positions, so positional `INSERT`s fail like other

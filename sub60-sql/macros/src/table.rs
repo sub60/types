@@ -1,5 +1,6 @@
 use proc_macro2::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt as _;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Ident, Token, Type, Visibility, braced};
@@ -13,19 +14,14 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 
     let mut count = 0_usize;
 
-    for Column { name: column, ty, is_named_only, is_read_only } in columns {
-        let column = name_type(&column);
-        let access = if is_read_only {
-            quote!(::sub60_sql::typing::ReadOnly)
-        } else {
-            quote!(::sub60_sql::typing::ReadWrite)
-        };
-        impls.push(quote! {
-            impl ::sub60_sql::typing::HasColumn<#column> for #name {
-                type Type = #ty;
-                type Access = #access;
-            }
-        });
+    for Column { name: field, ty, is_named_only, is_read_only } in columns {
+        impls.push(column(
+            &visibility,
+            &name,
+            &field,
+            &quote!(#ty),
+            is_read_only,
+        ));
         if !is_named_only {
             impls.push(quote! {
                 impl ::sub60_sql::typing::ColumnAt<#count> for #name {
@@ -46,6 +42,38 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 
         #(#impls)*
     })
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn column(
+    visibility: &Visibility,
+    table: &Ident,
+    field: &Ident,
+    ty: &TokenStream,
+    is_read_only: bool,
+) -> TokenStream {
+    let access = if is_read_only {
+        quote!(::sub60_sql::typing::ReadOnly)
+    } else {
+        quote!(::sub60_sql::typing::ReadWrite)
+    };
+    let label = field.unraw().to_string();
+    let name = name_type(field);
+
+    quote! {
+        impl #table {
+            #[allow(non_upper_case_globals)]
+            #visibility const #field: ::sub60_sql::Column<Self, #name>
+                = ::sub60_sql::Column(::core::marker::PhantomData);
+        }
+
+        impl ::sub60_sql::typing::HasColumn<#name> for #table {
+            const NAME: &'static str = #label;
+
+            type Type = #ty;
+            type Access = #access;
+        }
+    }
 }
 
 struct Table {

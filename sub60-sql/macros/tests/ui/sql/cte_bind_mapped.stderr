@@ -1,4 +1,4 @@
-error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<_, All<i64>, sub60_sql::Read, ()>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>` isn't a single statement with effect `sub60_sql::Read`
+error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<_, All<sub60_sql::typing::Identity<i64>>, sub60_sql::Read, ()>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>` isn't a single statement with effect `sub60_sql::Read`
   --> tests/ui/sql/cte_bind_mapped.rs:17:13
    |
 16 |           WITH n (id) AS ({
@@ -8,7 +8,7 @@ error[E0277]: `sub60_sql::Map<sub60_sql::query::Fetched<_, All<i64>, sub60_sql::
 18 | |         })
    | |_________- required by a bound introduced by this call
    |
-   = help: the trait `Query` is not implemented for `sub60_sql::Map<sub60_sql::query::Fetched<_, All<i64>, sub60_sql::Read, ()>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>`
+   = help: the trait `Query` is not implemented for `sub60_sql::Map<sub60_sql::query::Fetched<_, All<sub60_sql::typing::Identity<i64>>, sub60_sql::Read, ()>, {closure@$DIR/tests/ui/sql/cte_bind_mapped.rs:17:50: 17:65}>`
 help: the following other types implement trait `Query<E>`
   --> $WORKSPACE/sub60-sql/src/query.rs
    |

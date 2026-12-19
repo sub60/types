@@ -1008,6 +1008,14 @@ fn named_only_read_only_and_untyped_columns() {
 
     assert_eq!(db.run_sync(view).unwrap(), (1, String::from("john")));
 
+    let fields = (referrals::name, referrals::referrer);
+    let projected =
+        sql!(SELECT {r => fields}, r.next_id FROM referrals AS r).one();
+    assert_eq!(
+        db.run_sync(projected).unwrap(),
+        ((String::from("john"), None), 2)
+    );
+
     let referrals = sql!(SELECT name, referrer, next_id FROM referrals).one();
 
     assert_eq!(
@@ -1057,4 +1065,150 @@ fn tables_are_up_to_date() {
 fn ui() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui/sql/*.rs");
+}
+
+#[test]
+fn reusable_projections() {
+    use sub60_sql::Projection;
+
+    fn user<P: Projection<Source = users>>(
+        id: i64,
+        fields: P,
+    ) -> impl Batch<Schema = Users, Output = Option<(i64, P::Output)>> {
+        sql!(SELECT u.id, {u => fields} FROM users AS u WHERE u.id = {id})
+            .optional()
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(sql!(INSERT INTO users (id, name) VALUES (1, "Ada")).execute())
+        .unwrap();
+
+    let profile = (users::name.read_as::<UserName>(), users::referrer);
+    let row = db.run_sync(user(1, profile)).unwrap();
+    assert_eq!(row, Some((1, (UserName("Ada".to_owned()), None))));
+    assert_eq!(db.run_sync(user(2, users::name)).unwrap(), None);
+}
+
+#[test]
+fn projected_columns_keep_their_alias_and_bind_order() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(
+        sql!(INSERT INTO users (id, name) VALUES (1, "Ada"), (2, "Amy"))
+            .execute(),
+    )
+    .unwrap();
+
+    let fields = (users::name, (users::id, users::name));
+    let query = sql!(
+        SELECT {3i64: i64}, {b => fields}, {a => users::name}
+        FROM users AS a JOIN users AS b ON a.id < b.id
+        WHERE b.id = {2i64}
+    )
+    .one();
+
+    let (n, (name, (id, repeated)), other) = db.run_sync(query).unwrap();
+    assert_eq!((n, id), (3, 2));
+    assert_eq!(name, "Amy");
+    assert_eq!(name, repeated);
+    assert_eq!(other, "Ada");
+}
+
+#[test]
+fn map_sees_one_joined_row_and_batch_map_sees_the_collection() {
+    use sub60_sql::{Projection, per_alias};
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(
+        sql!(
+            INSERT INTO users (id, name, referrer)
+            VALUES (1, "Ada", NULL), (2, "Amy", 1), (3, "Ann", 2)
+        )
+        .execute(),
+    )
+    .unwrap();
+
+    let name = users::name.map(|name| name.to_uppercase());
+    let pair = per_alias(((users::id, name), users::name))
+        .map(|((id, user), referrer)| format!("{id}: {user} via {referrer}"));
+
+    let chain =
+        per_alias((pair, users::name.nullable())).map(|(pair, previous)| {
+            match previous {
+                Some(name) => format!("{pair} via {name}"),
+                None => pair,
+            }
+        });
+
+    let query = sql!(
+        SELECT {((u, r), p) => chain}
+        FROM users AS u JOIN users AS r ON r.id = u.referrer
+        LEFT JOIN users AS p ON p.id = r.referrer
+        ORDER BY u.id
+    )
+    .all()
+    .map(|pairs| pairs.join(", "));
+
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        "2: AMY via Ada, 3: ANN via Amy via Ada"
+    );
+}
+
+#[test]
+fn a_cte_exposes_the_sql_columns_before_mapping() {
+    use sub60_sql::Projection;
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(sql!(INSERT INTO users (id, name) VALUES (1, "Ada")).execute())
+        .unwrap();
+
+    let profile = (users::name, users::referrer)
+        .map(|_| -> String { panic!("the inner query is never fetched") });
+    let rows = sql!(SELECT u.id, {u => profile} FROM users AS u).all();
+
+    let query = sql!(
+        WITH people (id, name, referrer) AS ({rows})
+        SELECT name, referrer FROM people WHERE id = {1i64}
+    )
+    .one();
+
+    assert_eq!(db.run_sync(query).unwrap(), ("Ada".to_owned(), None));
+}
+
+#[test]
+fn a_left_join_only_makes_its_right_columns_nullable_once() {
+    use sub60_sql::{Projection, per_alias};
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(
+        sql!(
+            INSERT INTO users (id, name, referrer)
+            VALUES (1, "Ada", NULL), (2, "Amy", 1)
+        )
+        .execute(),
+    )
+    .unwrap();
+
+    let fields = per_alias((
+        users::name,
+        (users::name.nullable(), users::referrer.nullable()),
+    ))
+    .map(|(name, (other, id))| (name, other, id));
+
+    let query = sql!(
+        SELECT {(u, r) => fields} FROM users AS u
+        LEFT JOIN users AS r ON r.id = u.referrer
+        ORDER BY u.id
+    )
+    .all();
+
+    let rows: Vec<(String, Option<String>, Option<i64>)> =
+        db.run_sync(query).unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("Ada".to_owned(), None, None),
+            ("Amy".to_owned(), Some("Ada".to_owned()), None),
+        ]
+    );
 }

@@ -5,6 +5,8 @@
 
 use crate::{Either, Encode, SqlType, Value};
 
+pub type VisitColumns = fn(&mut dyn FnMut(usize, &'static str));
+
 /// A trait for the values bound to a statement's parameters. The values form a
 /// list of nested pairs that ends in `()`.
 pub trait Params: Send {
@@ -28,8 +30,16 @@ pub trait Param: Send {
 pub enum ParamSql<'s> {
     /// The number of placeholders.
     Placeholders(usize),
+    /// A projection in the SELECT list.
+    Projection(&'s Fields),
     /// The SQL of another statement.
     Statement { fragments: &'static [&'static str], params: &'s dyn Params },
+}
+
+pub struct Fields {
+    pub(crate) aliases: &'static [&'static str],
+    pub(crate) slot: usize,
+    pub(crate) columns: VisitColumns,
 }
 
 /// A value bound to one parameter.
@@ -86,6 +96,14 @@ impl<H: Param, T: Params> Params for (H, T) {
         self.0.encode(f);
         self.1.encode(f);
     }
+}
+
+impl Param for Fields {
+    fn sql(&self) -> ParamSql<'_> {
+        ParamSql::Projection(self)
+    }
+
+    fn encode<'s>(&'s self, _: &mut dyn FnMut(Value<'s>)) {}
 }
 
 impl<T: Encode + Send> Param for Single<T> {

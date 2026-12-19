@@ -1,19 +1,13 @@
-error[E0277]: the statement returns no columns
-  --> tests/ui/sql/one_without_columns.rs:15:5
+error[E0599]: the method `one` exists for struct `Statement<_, Execute, sub60_sql::Write, ()>`, but its trait bounds were not satisfied
+  --> tests/ui/sql/one_without_columns.rs:15:29
    |
 15 |     sql!(DELETE FROM users).one()
-   |     ^^^^^^^^^^^^^^^^^^^^^^^ --- required by a bound introduced by this call
-   |     |
-   |     run it with `.execute()`
+   |                             ^^^ method cannot be called on `Statement<_, Execute, sub60_sql::Write, ()>` due to unsatisfied trait bounds
    |
-   = help: the trait `sub60_sql::typing::Columns` is not implemented for `sub60_sql::typing::Nil`
-   = note: required for `sub60_sql::typing::Nil` to implement `sub60_sql::typing::ReadInto<_>`
-note: required by a bound in `Statement::<S, C, E, P>::one`
-  --> $WORKSPACE/sub60-sql/src/query.rs
+  ::: $WORKSPACE/sub60-sql/src/query.rs
    |
-   | impl<S: Schema, C, E, P> Statement<S, C, E, P> {
-...
-   |     pub fn one<R: FromRow>(self) -> Fetched<S, One<R>, E, P>
-   |     where
-   |         C: ReadInto<R>,
-   |            ^^^^^^^^^^^ required by this bound in `Statement::<S, C, E, P>::one`
+   | pub struct Execute;
+   | ------------------ doesn't satisfy `Execute: sub60_sql::from_row::RowDecoder`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Execute: sub60_sql::from_row::RowDecoder`

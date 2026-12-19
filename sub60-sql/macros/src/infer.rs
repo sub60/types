@@ -18,10 +18,33 @@ pub(crate) fn infer(sql: &str) -> Result<Inference, ParserError> {
             ParserError::ParserError("expected a single statement".to_owned())
         })?;
 
-    let mut inference = Inference::default();
+    let mut inference = Inference {
+        reads_only: reads_only(&statement),
+        ..Inference::default()
+    };
 
-    inference.reads_only = reads_only(&statement);
-    inference.outputs = inference.statement(&statement);
+    if let ast::Statement::Query(query) = &statement {
+        let (scope, outputs) = inference.query_with_scope(query, None);
+        inference.outputs = outputs;
+
+        // We require a whole SELECT item because a projection can expand to
+        // several columns. Inside a function call those columns would become
+        // separate arguments.
+        if let Some(scope) = scope
+            && let ast::SetExpr::Select(select) = &*query.body
+        {
+            inference.sources = scope.tables;
+            for item in &select.projection {
+                if let ast::SelectItem::UnnamedExpr(expr) = item
+                    && let Some(index) = placeholder(expr)
+                {
+                    inference.projection_slots.push(index);
+                }
+            }
+        }
+    } else {
+        inference.outputs = inference.statement(&statement);
+    }
 
     Ok(inference)
 }
@@ -41,6 +64,9 @@ pub(crate) struct Inference {
     pub(crate) binds: HashMap<usize, Term>,
     /// The columns of the schema's tables that the statement refers to.
     pub(crate) columns: Vec<Column>,
+    /// The indices of the binds that can hold a projection.
+    pub(crate) projection_slots: Vec<usize>,
+    sources: Vec<(String, Source)>,
     /// The number of values in each row of an `INSERT` without a column list.
     pub(crate) column_counts: Vec<ColumnCount>,
     /// The locations of the columns in `columns` that the statement writes.
@@ -220,6 +246,33 @@ struct Scope<'a> {
 }
 
 impl Inference {
+    pub(crate) fn projection_source(
+        &self,
+        alias: &str,
+    ) -> Result<(&str, bool), &'static str> {
+        let mut sources = self
+            .sources
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(alias));
+        let Some((_, source)) = sources.next() else {
+            return Err("unknown table alias");
+        };
+        if sources.next().is_some() {
+            return Err("ambiguous table alias");
+        }
+
+        let nullable = matches!(source, Source::Nullable(_));
+        let mut source = source;
+        while let Source::Nullable(inner) = source {
+            source = inner;
+        }
+
+        match source {
+            Source::Schema(table) => Ok((table, nullable)),
+            _ => Err("a projection must read a table in the schema"),
+        }
+    }
+
     /// Records that `value` is stored in the column `target`. Errors about the
     /// two point at `location`.
     #[expect(clippy::too_many_arguments)]
@@ -770,6 +823,14 @@ impl Inference {
         query: &ast::Query,
         outer: Option<&Scope<'_>>,
     ) -> Option<Vec<Output>> {
+        self.query_with_scope(query, outer).1
+    }
+
+    fn query_with_scope<'s>(
+        &mut self,
+        query: &ast::Query,
+        outer: Option<&'s Scope<'s>>,
+    ) -> (Option<Scope<'s>>, Option<Vec<Output>>) {
         let num_ctes = self.ctes.len();
 
         if let Some(with) = &query.with {
@@ -831,7 +892,7 @@ impl Inference {
 
         self.ctes.truncate(num_ctes);
 
-        outputs
+        (scope, outputs)
     }
 
     /// Walks a `SELECT` and returns the scope that its `ORDER BY` reads from

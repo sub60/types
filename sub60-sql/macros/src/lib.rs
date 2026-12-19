@@ -62,6 +62,14 @@ pub fn name(input: TokenStream) -> TokenStream {
 /// sql!(SELECT id {: CacheId}, name FROM caches)
 /// ```
 ///
+/// You can define a reusable group of columns (a projection) in Rust. Write `{u
+/// => fields}` to select the columns in `fields` from the table aliased as `u`.
+///
+/// ```ignore
+/// let fields = (users::id, users::name);
+/// sql!(SELECT {u => fields} FROM users AS u WHERE u.id = {id})
+/// ```
+///
 /// A query has to list its columns instead of using `*` because the macro
 /// needs to see each one.
 ///

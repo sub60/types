@@ -1,11 +1,14 @@
 use core::marker::PhantomData;
 
+use crate::from_row::RowDecoder;
+use crate::params::Fields;
 use crate::query::RawStatement;
 use crate::{
     Decode,
     DecodeError,
     Encode,
     FromRow,
+    Projection,
     Query,
     Schema,
     SqlType,
@@ -18,6 +21,10 @@ use crate::{
 /// The SQL type of a column whose values can have any type.
 pub enum Any {}
 
+pub trait Sources {
+    type Tables;
+}
+
 /// A trait for schemas with a table `T`.
 pub trait HasTable<T> {
     type Table;
@@ -25,6 +32,8 @@ pub trait HasTable<T> {
 
 /// A trait for tables with a column `C`.
 pub trait HasColumn<C> {
+    const NAME: &'static str;
+
     type Type: Encode + ?Sized;
 
     /// Whether statements can write the column: [`ReadWrite`] or [`ReadOnly`].
@@ -104,22 +113,12 @@ pub struct Cons<H: ?Sized, T>(pub PhantomData<H>, pub T);
 /// The unknown columns of a statement built with `Statement::new`.
 pub struct Unchecked;
 
-/// A trait for the lists of the types that a statement's columns are read
-/// into.
-pub trait Columns {
-    /// The type of a row with these columns.
-    type Row: FromRow;
-}
-
-/// A trait for the tuples of `N` types.
+/// Checks that a common table expression names every selected SQL column.
 #[diagnostic::on_unimplemented(
-    message = "the bound query's `Columns` are `{Self}`, not a tuple of {N}",
-    label = "the CTE names {N}"
+    message = "the bound query's columns don't match the CTE",
+    label = "the CTE names {N}, counting each projected column separately"
 )]
-pub trait TupleOf<const N: usize> {
-    /// The list of the tuple's types.
-    type List;
-}
+pub trait Exposes<Columns, const N: usize> {}
 
 /// The class of numbers and booleans.
 //
@@ -186,7 +185,13 @@ pub trait SameAs<T: ?Sized> {}
     message = "the statement returns no columns",
     label = "run it with `.execute()`"
 )]
-pub trait ReadInto<R> {}
+pub trait ReadInto<R> {
+    type Reader: RowDecoder<Output = R>;
+
+    fn reader(self) -> Self::Reader;
+}
+
+pub struct Identity<R>(PhantomData<fn() -> R>);
 
 /// A trait for the columns of statements that `.execute()` can run.
 #[diagnostic::on_unimplemented(
@@ -232,7 +237,7 @@ pub fn column_at<T: ColumnAt<N>, const N: usize>(
     PhantomData
 }
 
-pub fn columns_of<T: TupleOf<N, List = L>, L, const N: usize>(
+pub fn columns_of<T: Exposes<L, N>, L, const N: usize>(
     _: &L,
     _: PhantomData<T>,
 ) {
@@ -326,6 +331,10 @@ pub fn in_schema<S, P>(
     statement
 }
 
+pub fn nullable_table<T>(_: PhantomData<T>) -> PhantomData<Option<T>> {
+    PhantomData
+}
+
 pub fn optional_of<'a, T>(
     _: PhantomData<T>,
 ) -> PhantomData<Option<<T::Sql<'a> as ColumnSql>::NonNull>>
@@ -338,13 +347,13 @@ where
 
 pub fn owned_of<'a, C>(
     _: PhantomData<C>,
-) -> PhantomData<<C::Sql<'a> as ColumnSql>::Owned>
+) -> Identity<<C::Sql<'a> as ColumnSql>::Owned>
 where
     C: Encode + ?Sized + 'a,
     C::Sql<'a>: ColumnSql,
     <C::Sql<'a> as ColumnSql>::Owned: Readable,
 {
-    PhantomData
+    Identity(PhantomData)
 }
 
 // TODO: A division by zero is NULL in SQLite and an error in other databases.
@@ -371,10 +380,28 @@ where
     PhantomData
 }
 
-pub fn read_as<R: ReadsColumn<C>, C: ?Sized>(
-    _: PhantomData<C>,
-) -> PhantomData<R> {
-    PhantomData
+#[doc(hidden)]
+pub fn project<P: Projection>(
+    _: impl Sources<Tables = P::Source>,
+    aliases: &'static [&'static str],
+    slot: usize,
+    fields: P,
+) -> (Fields, P) {
+    // We list the columns from P alone because the decoder takes ownership of
+    // the projection and its closures may not implement Clone.
+    let columns = |visit: &mut dyn FnMut(usize, &'static str)| {
+        P::columns(0, visit);
+    };
+
+    (Fields { aliases, slot, columns }, fields)
+}
+
+pub fn read_as<R: ReadsColumn<C>, C: ?Sized>(_: PhantomData<C>) -> Identity<R> {
+    Identity(PhantomData)
+}
+
+pub fn scalar<R: Decode>() -> Identity<R> {
+    Identity(PhantomData)
 }
 
 pub fn split_query<S, T, P, Q>(
@@ -573,12 +600,6 @@ where
 {
 }
 
-// A row with one column is that column's type instead of a tuple with one
-// element.
-impl<A: Decode> Columns for Cons<A, Nil> {
-    type Row = A;
-}
-
 /// Spells the list of the given types, followed by the list after the `;`.
 macro_rules! cons {
     () => { $crate::typing::Nil };
@@ -590,45 +611,38 @@ macro_rules! cons {
 
 pub(crate) use cons;
 
-impl<A> TupleOf<1> for (A,) {
-    type List = Cons<A, Nil>;
+impl<T> Sources for PhantomData<T> {
+    type Tables = T;
 }
 
-macro_rules! impl_columns_for_list {
-    ($length:literal: $($T:ident),+) => {
-        impl<$($T: Decode),+> Columns for cons!($($T),+) {
-            type Row = ($($T,)+);
-        }
-
-        impl<$($T),+> TupleOf<$length> for ($($T,)+) {
-            type List = cons!($($T),+);
-        }
-    };
-}
-
-impl_columns_for_list!(2: A, B);
-impl_columns_for_list!(3: A, B, C);
-impl_columns_for_list!(4: A, B, C, D);
-impl_columns_for_list!(5: A, B, C, D, E);
-impl_columns_for_list!(6: A, B, C, D, E, F);
-impl_columns_for_list!(7: A, B, C, D, E, F, G);
-impl_columns_for_list!(8: A, B, C, D, E, F, G, H);
-impl_columns_for_list!(9: A, B, C, D, E, F, G, H, I);
-impl_columns_for_list!(10: A, B, C, D, E, F, G, H, I, J);
-impl_columns_for_list!(11: A, B, C, D, E, F, G, H, I, J, K);
-impl_columns_for_list!(12: A, B, C, D, E, F, G, H, I, J, K, L);
-impl_columns_for_list!(13: A, B, C, D, E, F, G, H, I, J, K, L, M);
-impl_columns_for_list!(14: A, B, C, D, E, F, G, H, I, J, K, L, M, N);
-impl_columns_for_list!(15: A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
-impl_columns_for_list!(16: A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
-
-impl NoColumns for Nil {}
+impl NoColumns for crate::Execute {}
 
 impl NoColumns for Unchecked {}
 
-impl<L: Columns> ReadInto<L::Row> for L {}
+impl<R: FromRow> ReadInto<R> for Unchecked {
+    type Reader = Identity<R>;
 
-impl<R: FromRow> ReadInto<R> for Unchecked {}
+    fn reader(self) -> Self::Reader {
+        Identity(PhantomData)
+    }
+}
+
+impl<R: RowDecoder> ReadInto<R::Output> for R {
+    type Reader = R;
+
+    fn reader(self) -> R {
+        self
+    }
+}
+
+impl<R: FromRow> RowDecoder for Identity<R> {
+    type Row = R;
+    type Output = R;
+
+    fn read(&self, row: R) -> R {
+        row
+    }
+}
 
 // `do_not_recommend` makes errors name the row and column types instead of
 // their SQL types.

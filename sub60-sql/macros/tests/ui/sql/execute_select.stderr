@@ -6,7 +6,12 @@ error[E0277]: the statement returns columns
    |     |
    |     read them with `.one()`, `.optional()` or `.all()`
    |
-   = help: the trait `sub60_sql::typing::NoColumns` is not implemented for `sub60_sql::typing::Cons<_, sub60_sql::typing::Nil>`
+   = help: the trait `sub60_sql::typing::NoColumns` is not implemented for `sub60_sql::typing::Identity<_>`
+help: the trait `sub60_sql::typing::NoColumns` is implemented for `Execute`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | impl NoColumns for crate::Execute {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `Statement::<S, C, E, P>::execute`
   --> $WORKSPACE/sub60-sql/src/query.rs
    |

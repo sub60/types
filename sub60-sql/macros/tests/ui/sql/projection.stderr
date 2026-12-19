@@ -1,0 +1,67 @@
+error: unknown table alias
+  --> tests/ui/sql/projection.rs:26:26
+   |
+26 |     let _ = sql!(SELECT {unknown => users::name} FROM users AS u);
+   |                          ^^^^^^^
+
+error: a projection must be a whole item of the outer SELECT
+  --> tests/ui/sql/projection.rs:27:25
+   |
+27 |     let _ = sql!(SELECT {u => users::id} AS id FROM users AS u);
+   |                         ^^^^^^^^^^^^^^^^
+
+error: a projection must be a whole item of the outer SELECT
+  --> tests/ui/sql/projection.rs:29:52
+   |
+29 |     let _ = sql!(SELECT u.id FROM users AS u WHERE {u => users::id} = 1);
+   |                                                    ^^^^^^^^^^^^^^^^
+
+error[E0271]: type mismatch resolving `<Db as table_users>::Table == posts`
+  --> tests/ui/sql/projection.rs:15:18
+   |
+15 |     sql!(SELECT {u => posts::id} FROM users AS u).all()
+   |                  ^
+   |                  |
+   |                  expected this to be `posts`
+   |                  type mismatch resolving `<Db as table_users>::Table == posts`
+   |
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the bound query's columns don't match the CTE
+  --> tests/ui/sql/projection.rs:21:15
+   |
+21 |     sql!(WITH t (id, profile) AS ({rows}) SELECT id FROM t).all()
+   |               ^ the CTE names 2, counting each projected column separately
+   |
+   = help: the trait `sub60_sql::typing::Exposes<sub60_sql::typing::Cons<_, sub60_sql::typing::Cons<_, sub60_sql::typing::Nil>>, 2>` is not implemented for `(i64, (i64, String))`
+note: required by a bound in `sub60_sql::typing::columns_of`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn columns_of<T: Exposes<L, N>, L, const N: usize>(
+   |                      ^^^^^^^^^^^^^ required by this bound in `columns_of`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a column of type `str` can't be read into `i64`
+  --> tests/ui/sql/projection.rs:25:25
+   |
+25 |     let _ = users::name.read_as::<i64>();
+   |                         ^^^^^^^ this type doesn't match the column's
+   |
+   = help: the trait `sub60_sql::typing::ReadsColumn<str>` is not implemented for `i64`
+note: required by a bound in `Column::<T, N, R>::read_as`
+  --> $WORKSPACE/sub60-sql/src/projection.rs
+   |
+   | impl<T: HasColumn<N>, N, R> Column<T, N, R> {
+   |     /// Decodes the column as `D`.
+   |     pub fn read_as<D: Decode + ReadsColumn<T::Type>>(self) -> Column<T, N, D> {
+   |                                ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Column::<T, N, R>::read_as`
+
+error[E0271]: type mismatch resolving `<Column<users, (Char<'i'>, Char<'d'>), i64> as Projection>::Source == Option<_>`
+  --> tests/ui/sql/projection.rs:28:25
+   |
+28 |     let _ = sql!(SELECT {u => users::id} FROM posts AS p LEFT JOIN users AS u ON u.id = p.id);
+   |                         ^^^^^^^^^^^^^^^^ expected `Option<_>`, found `users`
+   |
+   = note: expected enum `Option<_>`
+              found enum `users`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
