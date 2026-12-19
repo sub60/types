@@ -36,6 +36,8 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         #[allow(non_camel_case_types)]
         #visibility enum #name {}
 
+        impl ::sub60_sql::typing::Table for #name {}
+
         impl ::sub60_sql::typing::HasColumns<#count> for #name {
             type Table = Self;
         }

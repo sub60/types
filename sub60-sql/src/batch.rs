@@ -90,6 +90,7 @@ pub enum Either<L, R> {
 }
 
 /// Applies a function to the output of a projection or a batch.
+#[derive(Clone, Copy)]
 pub struct Map<I, F> {
     pub(crate) inner: I,
     pub(crate) f: F,

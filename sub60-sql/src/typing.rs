@@ -21,6 +21,8 @@ use crate::{
 /// The SQL type of a column whose values can have any type.
 pub enum Any {}
 
+pub trait Table {}
+
 pub trait Sources {
     type Tables;
 }
@@ -381,8 +383,8 @@ where
 }
 
 #[doc(hidden)]
-pub fn project<P: Projection>(
-    _: impl Sources<Tables = P::Source>,
+pub fn project<S: Sources, P: Projection<S::Tables>>(
+    _: S,
     aliases: &'static [&'static str],
     slot: usize,
     fields: P,
@@ -610,6 +612,8 @@ macro_rules! cons {
 }
 
 pub(crate) use cons;
+
+impl<T: Table> Table for Option<T> {}
 
 impl<T> Sources for PhantomData<T> {
     type Tables = T;

@@ -9,19 +9,12 @@ type Owned<T, N> = <Sql<T, N> as ColumnSql>::Owned;
 type NonNull<T, N> = <Sql<T, N> as ColumnSql>::NonNull;
 type Nullable<T, N> = Option<<NonNull<T, N> as ColumnSql>::Owned>;
 
-/// Specifies which columns to select and how to build a value from each row.
-pub trait Projection: RowDecoder {
-    /// The table or tuple of tables the projection reads from.
-    type Source;
-
-    /// Transforms each decoded row.
-    fn map<F, U>(self, f: F) -> Map<Self, F>
-    where
-        F: Fn(Self::Output) -> U,
-    {
-        Map { inner: self, f }
-    }
-
+/// Selects columns from the tables in `S` and builds a value for each row.
+#[diagnostic::on_unimplemented(
+    message = "the selected fields don't match the table aliases",
+    label = "these fields can't be read from `{S}`"
+)]
+pub trait Projection<S>: MapRow {
     /// Returns the index of the next unused alias after visiting the columns.
     #[doc(hidden)]
     fn columns(
@@ -30,30 +23,20 @@ pub trait Projection: RowDecoder {
     ) -> usize;
 }
 
+/// Applies a function to the value a projection builds for each row.
+pub trait MapRow: RowDecoder {
+    fn map<F, U>(self, f: F) -> Map<Self, F>
+    where
+        F: Fn(Self::Output) -> U,
+    {
+        Map { inner: self, f }
+    }
+}
+
 /// A single column of a table or view.
 pub struct Column<T, N, R = Owned<T, N>>(
     #[doc(hidden)] pub PhantomData<fn(T, N) -> R>,
 );
-
-pub struct PerAlias<P>(P);
-
-/// Matches projections to table aliases by position.
-///
-/// On its own, `(users::name, users::name)` reads the same name twice. With
-/// `per_alias` you can read both `u.name` (the user) and `r.name` (their
-/// referrer).
-///
-/// ```ignore
-/// let names = per_alias((users::name, users::name));
-///
-/// sql!(
-///     SELECT {(u, r) => names}
-///     FROM users AS u JOIN users AS r ON r.id = u.referrer
-/// ).all()
-/// ```
-pub fn per_alias<P>(fields: P) -> PerAlias<P> {
-    PerAlias(fields)
-}
 
 impl<T: HasColumn<N>, N> Column<T, N>
 where
@@ -81,6 +64,8 @@ impl<T, N, R> Clone for Column<T, N, R> {
     }
 }
 
+impl<P: RowDecoder> MapRow for P {}
+
 // We use a single Option because SQL returns NULL for both a missing row and a
 // matching row whose column is NULL.
 impl<T: HasColumn<N>, N> HasColumn<N> for Option<T>
@@ -103,27 +88,17 @@ impl<T, N, R: Decode> RowDecoder for Column<T, N, R> {
     }
 }
 
-impl<T: HasColumn<N>, N, R> Projection for Column<T, N, R>
+#[diagnostic::do_not_recommend]
+impl<T: HasColumn<N>, N, R> Projection<T> for Column<T, N, R>
 where
     R: Decode + ReadsColumn<T::Type>,
 {
-    type Source = T;
-
     fn columns(
         first: usize,
         visit: &mut dyn FnMut(usize, &'static str),
     ) -> usize {
         visit(first, T::NAME);
         first + 1
-    }
-}
-
-impl<P: RowDecoder> RowDecoder for PerAlias<P> {
-    type Row = P::Row;
-    type Output = P::Output;
-
-    fn read(&self, row: Self::Row) -> Self::Output {
-        self.0.read(row)
     }
 }
 
@@ -139,12 +114,11 @@ where
     }
 }
 
-impl<P: Projection, F, U> Projection for Map<P, F>
+#[diagnostic::do_not_recommend]
+impl<S, P: Projection<S>, F, U> Projection<S> for Map<P, F>
 where
     F: Fn(P::Output) -> U,
 {
-    type Source = P::Source;
-
     fn columns(
         first: usize,
         visit: &mut dyn FnMut(usize, &'static str),

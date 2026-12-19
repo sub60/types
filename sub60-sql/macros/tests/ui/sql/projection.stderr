@@ -1,19 +1,19 @@
 error: unknown table alias
-  --> tests/ui/sql/projection.rs:26:26
+  --> tests/ui/sql/projection.rs:42:26
    |
-26 |     let _ = sql!(SELECT {unknown => users::name} FROM users AS u);
+42 |     let _ = sql!(SELECT {unknown => users::name} FROM users AS u);
    |                          ^^^^^^^
 
 error: a projection must be a whole item of the outer SELECT
-  --> tests/ui/sql/projection.rs:27:25
+  --> tests/ui/sql/projection.rs:43:25
    |
-27 |     let _ = sql!(SELECT {u => users::id} AS id FROM users AS u);
+43 |     let _ = sql!(SELECT {u => users::id} AS id FROM users AS u);
    |                         ^^^^^^^^^^^^^^^^
 
 error: a projection must be a whole item of the outer SELECT
-  --> tests/ui/sql/projection.rs:29:52
+  --> tests/ui/sql/projection.rs:45:52
    |
-29 |     let _ = sql!(SELECT u.id FROM users AS u WHERE {u => users::id} = 1);
+45 |     let _ = sql!(SELECT u.id FROM users AS u WHERE {u => users::id} = 1);
    |                                                    ^^^^^^^^^^^^^^^^
 
 error[E0271]: type mismatch resolving `<Db as table_users>::Table == posts`
@@ -41,10 +41,58 @@ note: required by a bound in `sub60_sql::typing::columns_of`
    |                      ^^^^^^^^^^^^^ required by this bound in `columns_of`
    = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a column of type `str` can't be read into `i64`
-  --> tests/ui/sql/projection.rs:25:25
+error[E0271]: type mismatch resolving `<Db as table_posts>::Table == users`
+  --> tests/ui/sql/projection.rs:26:19
    |
-25 |     let _ = users::name.read_as::<i64>();
+26 |     sql!(SELECT {(p, u) => pair} FROM users AS u JOIN posts AS p ON p.id = u.id)
+   |                   ^
+   |                   |
+   |                   expected this to be `users`
+   |                   type mismatch resolving `<Db as table_posts>::Table == users`
+   |
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Db as table_users>::Table == posts`
+  --> tests/ui/sql/projection.rs:26:22
+   |
+26 |     sql!(SELECT {(p, u) => pair} FROM users AS u JOIN posts AS p ON p.id = u.id)
+   |                      ^
+   |                      |
+   |                      expected this to be `posts`
+   |                      type mismatch resolving `<Db as table_users>::Table == posts`
+   |
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the selected fields don't match the table aliases
+  --> tests/ui/sql/projection.rs:32:23
+   |
+32 |     sql!(SELECT {u => pair} FROM users AS u).all()
+   |                       ^^^^ these fields can't be read from `users`
+   |
+   = help: the trait `Projection<users>` is not implemented for `(Column<users, (sub60_sql::typing::Char<'i'>, sub60_sql::typing::Char<'d'>), i64>, Column<posts, (sub60_sql::typing::Char<'i'>, sub60_sql::typing::Char<'d'>), i64>)`
+note: required by a bound in `sub60_sql::typing::project`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn project<S: Sources, P: Projection<S::Tables>>(
+   |                               ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `project`
+
+error[E0277]: the selected fields don't match the table aliases
+  --> tests/ui/sql/projection.rs:37:31
+   |
+37 |     sql!(SELECT {(u, u, u) => pair} FROM users AS u).all()
+   |                               ^^^^ these fields can't be read from `(_, _, _)`
+   |
+   = help: the trait `Projection<(_, _, _)>` is not implemented for `(Column<users, (sub60_sql::typing::Char<'i'>, sub60_sql::typing::Char<'d'>), i64>, Column<users, (sub60_sql::typing::Char<'i'>, sub60_sql::typing::Char<'d'>), i64>)`
+note: required by a bound in `sub60_sql::typing::project`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn project<S: Sources, P: Projection<S::Tables>>(
+   |                               ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `project`
+
+error[E0277]: a column of type `str` can't be read into `i64`
+  --> tests/ui/sql/projection.rs:41:25
+   |
+41 |     let _ = users::name.read_as::<i64>();
    |                         ^^^^^^^ this type doesn't match the column's
    |
    = help: the trait `sub60_sql::typing::ReadsColumn<str>` is not implemented for `i64`
@@ -56,12 +104,18 @@ note: required by a bound in `Column::<T, N, R>::read_as`
    |     pub fn read_as<D: Decode + ReadsColumn<T::Type>>(self) -> Column<T, N, D> {
    |                                ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Column::<T, N, R>::read_as`
 
-error[E0271]: type mismatch resolving `<Column<users, (Char<'i'>, Char<'d'>), i64> as Projection>::Source == Option<_>`
-  --> tests/ui/sql/projection.rs:28:25
+error[E0277]: the selected fields don't match the table aliases
+  --> tests/ui/sql/projection.rs:44:31
    |
-28 |     let _ = sql!(SELECT {u => users::id} FROM posts AS p LEFT JOIN users AS u ON u.id = p.id);
-   |                         ^^^^^^^^^^^^^^^^ expected `Option<_>`, found `users`
+44 |     let _ = sql!(SELECT {u => users::id} FROM posts AS p LEFT JOIN users AS u ON u.id = p.id);
+   |                         ------^^^^^^^^^-
+   |                         |     |
+   |                         |     these fields can't be read from `Option<_>`
+   |                         required by a bound introduced by this call
    |
-   = note: expected enum `Option<_>`
-              found enum `users`
-   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = help: the trait `Projection<Option<_>>` is not implemented for `Column<users, (sub60_sql::typing::Char<'i'>, sub60_sql::typing::Char<'d'>), i64>`
+note: required by a bound in `sub60_sql::typing::project`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn project<S: Sources, P: Projection<S::Tables>>(
+   |                               ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `project`

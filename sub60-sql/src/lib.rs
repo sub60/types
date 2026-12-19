@@ -34,7 +34,7 @@ pub use decode::{Decode, DecodeError};
 pub use encode::{Encode, Hex};
 pub(crate) use from_row::{FromRow, Row};
 pub use json::JsonArray;
-pub use projection::{Column, PerAlias, Projection, per_alias};
+pub use projection::{Column, MapRow, Projection};
 pub use query::{
     All,
     DecodeRowError,

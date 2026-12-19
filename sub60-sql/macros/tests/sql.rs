@@ -1071,7 +1071,7 @@ fn ui() {
 fn reusable_projections() {
     use sub60_sql::Projection;
 
-    fn user<P: Projection<Source = users>>(
+    fn user<P: Projection<users>>(
         id: i64,
         fields: P,
     ) -> impl Batch<Schema = Users, Output = Option<(i64, P::Output)>> {
@@ -1114,8 +1114,56 @@ fn projected_columns_keep_their_alias_and_bind_order() {
 }
 
 #[test]
+fn one_mapping_can_read_from_one_alias_or_two() {
+    use sub60_sql::MapRow;
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(
+        sql!(
+            INSERT INTO users (id, name, referrer)
+            VALUES (1, "Ada", NULL), (2, "Amy", 1)
+        )
+        .execute(),
+    )
+    .unwrap();
+
+    let names = (users::name, users::name).map(|(a, b)| format!("{a}/{b}"));
+    let query = sql!(
+        SELECT {u => names}, {(u, r) => names}
+        FROM users AS u JOIN users AS r ON r.id = u.referrer
+    )
+    .one();
+
+    let (same, different) = db.run_sync(query).unwrap();
+    assert_eq!(same, "Amy/Amy");
+    assert_eq!(different, "Amy/Ada");
+}
+
+#[test]
+fn repeated_aliases_keep_the_grouping_of_the_fields() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync((
+        sql!(INSERT INTO users (id, name) VALUES (1, "Ada")).execute(),
+        sql!(INSERT INTO events (id, [type]) VALUES (1, "signup")).execute(),
+    ))
+    .unwrap();
+
+    let flat = (users::id, users::name, events::r#type);
+    let nested = ((users::id, users::name), events::r#type);
+    let query = sql!(
+        SELECT {(u, u, e) => flat}, {(u, e) => nested}
+        FROM users AS u JOIN events AS e ON e.id = u.id
+    )
+    .one();
+
+    let (values, ((id, name), event)) = db.run_sync(query).unwrap();
+    assert_eq!(values, (1, "Ada".to_owned(), "signup".to_owned()));
+    assert_eq!(values, (id, name, event));
+}
+
+#[test]
 fn map_sees_one_joined_row_and_batch_map_sees_the_collection() {
-    use sub60_sql::{Projection, per_alias};
+    use sub60_sql::MapRow;
 
     let db = InMemorySqlite::new::<Users>(SCHEMA);
     db.run_sync(
@@ -1128,15 +1176,13 @@ fn map_sees_one_joined_row_and_batch_map_sees_the_collection() {
     .unwrap();
 
     let name = users::name.map(|name| name.to_uppercase());
-    let pair = per_alias(((users::id, name), users::name))
+    let pair = ((users::id, name), users::name)
         .map(|((id, user), referrer)| format!("{id}: {user} via {referrer}"));
 
     let chain =
-        per_alias((pair, users::name.nullable())).map(|(pair, previous)| {
-            match previous {
-                Some(name) => format!("{pair} via {name}"),
-                None => pair,
-            }
+        (pair, users::name.nullable()).map(|(pair, previous)| match previous {
+            Some(name) => format!("{pair} via {name}"),
+            None => pair,
         });
 
     let query = sql!(
@@ -1156,7 +1202,7 @@ fn map_sees_one_joined_row_and_batch_map_sees_the_collection() {
 
 #[test]
 fn a_cte_exposes_the_sql_columns_before_mapping() {
-    use sub60_sql::Projection;
+    use sub60_sql::MapRow;
 
     let db = InMemorySqlite::new::<Users>(SCHEMA);
     db.run_sync(sql!(INSERT INTO users (id, name) VALUES (1, "Ada")).execute())
@@ -1177,7 +1223,7 @@ fn a_cte_exposes_the_sql_columns_before_mapping() {
 
 #[test]
 fn a_left_join_only_makes_its_right_columns_nullable_once() {
-    use sub60_sql::{Projection, per_alias};
+    use sub60_sql::MapRow;
 
     let db = InMemorySqlite::new::<Users>(SCHEMA);
     db.run_sync(
@@ -1189,11 +1235,9 @@ fn a_left_join_only_makes_its_right_columns_nullable_once() {
     )
     .unwrap();
 
-    let fields = per_alias((
-        users::name,
-        (users::name.nullable(), users::referrer.nullable()),
-    ))
-    .map(|(name, (other, id))| (name, other, id));
+    let fields =
+        (users::name, (users::name.nullable(), users::referrer.nullable()))
+            .map(|(name, (other, id))| (name, other, id));
 
     let query = sql!(
         SELECT {(u, r) => fields} FROM users AS u

@@ -1,5 +1,5 @@
 use sub60_sql::sqlite::Sqlite;
-use sub60_sql::{Query, Schema, sql, table, tables};
+use sub60_sql::{MapRow, Query, Schema, sql, table, tables};
 
 struct Db;
 
@@ -19,6 +19,22 @@ fn grouped_cte() -> impl Query<Schema = Db, Output = Vec<i64>> {
     let fields = (users::id, users::name);
     let rows = sql!(SELECT u.id, {u => fields} FROM users AS u).all();
     sql!(WITH t (id, profile) AS ({rows}) SELECT id FROM t).all()
+}
+
+fn reversed_aliases() -> impl Query<Schema = Db, Output = Vec<i64>> {
+    let pair = (users::id, posts::id).map(|(a, b)| a + b);
+    sql!(SELECT {(p, u) => pair} FROM users AS u JOIN posts AS p ON p.id = u.id)
+        .all()
+}
+
+fn missing_alias() -> impl Query<Schema = Db, Output = Vec<(i64, i64)>> {
+    let pair = (users::id, posts::id);
+    sql!(SELECT {u => pair} FROM users AS u).all()
+}
+
+fn wrong_arity() -> impl Query<Schema = Db, Output = Vec<(i64, i64)>> {
+    let pair = (users::id, users::id);
+    sql!(SELECT {(u, u, u) => pair} FROM users AS u).all()
 }
 
 fn main() {
