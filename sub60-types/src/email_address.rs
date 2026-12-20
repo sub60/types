@@ -4,7 +4,7 @@ use core::ops::Deref;
 use core::str::FromStr;
 
 /// An email address validated against [RFC 5321]'s `Mailbox`, with a
-/// [`Dot-string`] local part and a [`Domain`].
+/// [`Dot-string`] local part and a [`Domain`] containing at least one dot.
 ///
 /// [RFC 5321]: https://www.rfc-editor.org/rfc/rfc5321#section-4.1.2
 /// [`Dot-string`]: https://en.wikipedia.org/wiki/Email_address#Local-part
@@ -24,7 +24,7 @@ use core::str::FromStr;
     extend(
         "format" = "email",
         "maxLength" = Self::MAX_LEN,
-        "pattern" = r"^(?=[^@]{1,64}@)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$",
+        "pattern" = r"^(?=[^@]{1,64}@)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$",
     )
 )]
 pub struct EmailAddress(String);
@@ -92,7 +92,7 @@ impl EmailAddress {
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         };
 
-        if !domain.split('.').all(is_label) {
+        if !domain.contains('.') || !domain.split('.').all(is_label) {
             return Err(EmailAddressFromStrError::InvalidDomain);
         }
 
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn accepts_valid_addresses() {
         for s in [
-            "a@b",
+            "a@b.c",
             "john@example.com",
             "first.last+tag@mail.example.co.uk",
             "x!#$%&'*+/=?^_`{|}~-@a-b.c",
@@ -177,6 +177,7 @@ mod tests {
             ("john.@example.com", EmailAddressFromStrError::InvalidLocalPart),
             ("jo..hn@example.com", EmailAddressFromStrError::InvalidLocalPart),
             ("john@", EmailAddressFromStrError::InvalidDomain),
+            ("a@b", EmailAddressFromStrError::InvalidDomain),
             ("john@example..com", EmailAddressFromStrError::InvalidDomain),
             ("john@-example.com", EmailAddressFromStrError::InvalidDomain),
             ("john@example.com.", EmailAddressFromStrError::InvalidDomain),
@@ -198,7 +199,7 @@ mod tests {
             EmailAddressFromStrError::TooLong,
         );
         assert_eq!(
-            format!("a@{}", "a".repeat(64))
+            format!("a@{}.com", "a".repeat(64))
                 .parse::<EmailAddress>()
                 .unwrap_err(),
             EmailAddressFromStrError::InvalidDomain,

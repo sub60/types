@@ -75,28 +75,28 @@ pub enum AccountNameFromStrError {
         character: char,
 
         /// The byte offset of the invalid character.
-        offset: usize,
+        offset: u8,
     },
 
     /// The handle has an empty label at the given byte offset.
     #[display("Account handle contains an empty label at offset {offset}")]
-    EmptyLabel { offset: usize },
+    EmptyLabel { offset: u8 },
 
     /// The label at the given byte offset exceeds the length limit.
     #[display(
         "Account handle label at offset {offset} exceeds {maximum} bytes"
     )]
-    LabelTooLong { offset: usize, maximum: usize, actual: usize },
+    LabelTooLong { offset: u8, maximum: u8, actual: u8 },
 
     /// A label starts or ends with the hyphen at the given byte offset.
     #[display(
         "Account handle label starts or ends with '-' at offset {offset}"
     )]
-    BoundaryHyphen { offset: usize },
+    BoundaryHyphen { offset: u8 },
 
     /// The final label must start with an ASCII letter.
     #[display("Top-level domain must start with a letter, not '{character}'")]
-    InvalidTldStart { character: char, offset: usize },
+    InvalidTldStart { character: char, offset: u8 },
 
     /// The handle failed a check without a more specific error code.
     #[display("Invalid AT Protocol handle")]
@@ -218,7 +218,7 @@ impl AccountName {
             {
                 return Err(AccountNameFromStrError::InvalidCharacter {
                     character,
-                    offset,
+                    offset: offset as u8,
                 });
             }
         }
@@ -322,19 +322,23 @@ impl From<HandleError> for AccountNameFromStrError {
         match error {
             HandleError::TooLong { .. } => Self::TooLong,
             HandleError::EmptyLabel { position } => {
-                Self::EmptyLabel { offset: position }
+                Self::EmptyLabel { offset: position as u8 }
             },
             HandleError::LabelTooLong { position, maximum, actual } => {
-                Self::LabelTooLong { offset: position, maximum, actual }
+                Self::LabelTooLong {
+                    offset: position as u8,
+                    maximum: maximum as u8,
+                    actual: actual as u8,
+                }
             },
             HandleError::BoundaryHyphen { position } => {
-                Self::BoundaryHyphen { offset: position }
+                Self::BoundaryHyphen { offset: position as u8 }
             },
             HandleError::Character { character, position } => {
-                Self::InvalidCharacter { character, offset: position }
+                Self::InvalidCharacter { character, offset: position as u8 }
             },
             HandleError::TldStart { character, position } => {
-                Self::InvalidTldStart { character, offset: position }
+                Self::InvalidTldStart { character, offset: position as u8 }
             },
             _ => Self::InvalidHandle,
         }
