@@ -13,6 +13,7 @@ edition = "2024"
 
 [workspace.dependencies]
 # 3rd-party dependencies.
+at_types = "0.2"
 base64 = "0.23"
 cauchy = { git = "https://github.com/nomad/cauchy.git" }
 crc32fast = { version = "1", default-features = false }
@@ -22,6 +23,7 @@ memchr = "2"
 proc-macro2 = "1"
 quote = "1"
 rand_core = "0.10"
+regex-lite = "0.1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1"
 serde = "1"

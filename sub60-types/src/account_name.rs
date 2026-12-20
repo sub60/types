@@ -1,35 +1,33 @@
+use alloc::borrow::Cow;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::ops::Deref;
 use core::str::FromStr;
 
+use at_types::{HandleError, HandleStr};
 use smol_str::SmolStr;
+
+/// The reference pattern from https://atproto.com/specs/handle.
+const AT_PROTO_HANDLE_PATTERN: &str = concat!(
+    r"^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+",
+    r"[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$",
+);
 
 /// The type representing the name of an account.
 ///
-/// Valid names are between 1 and [`MAX_LEN`](Self::MAX_LEN) bytes long, and can
-/// only contain ASCII letters and digits, `-` and `_`. They must start with a
-/// letter or a digit, and can't be one of the [reserved](Self::RESERVED)
-/// names.
+///
+/// A name without dots must start with an ASCII letter or digit and may contain
+/// only ASCII letters, digits, hyphens and underscores. Name with dots must
+/// follow the [AT Protocol handle syntax]. Both forms can only be up to
+/// [`MAX_LEN`](Self::MAX_LEN) bytes long.
 ///
 /// Names keep the casing they were created with (e.g. `NixOS`). Two names that
 /// only differ in casing are considered equal as far as [`PartialEq`] and
 /// [`Hash`] are concerned.
+///
+/// [AT Protocol handle syntax]: https://atproto.com/specs/handle
 #[derive(
-    Debug,
-    Clone,
-    schemars::JsonSchema,
-    serde_with::SerializeDisplay,
-    serde_with::DeserializeFromStr,
-)]
-#[schemars(
-    with = "String",
-    description = "",
-    extend(
-        "minLength" = 1,
-        "maxLength" = Self::MAX_LEN,
-        "pattern" = "^[A-Za-z0-9][A-Za-z0-9_-]*$",
-    )
+    Debug, Clone, serde_with::SerializeDisplay, serde_with::DeserializeFromStr,
 )]
 pub struct AccountName(SmolStr);
 
@@ -51,14 +49,14 @@ pub enum AccountNameFromStrError {
     #[display("Account name cannot be empty")]
     Empty,
 
-    /// The string was longer than the [maximum](AccountName::MAX_LEN) length.
+    /// The account name exceeds [`AccountName::MAX_LEN`] bytes.
     #[display(
         "Account name cannot be longer than {} characters",
         AccountName::MAX_LEN
     )]
     TooLong,
 
-    /// The account name starts with a `-` or a `_`.
+    /// The account name starts with `-` or `_`.
     #[display(
         "Account name must start with a letter or a digit, not '{character}'"
     )]
@@ -76,9 +74,33 @@ pub enum AccountNameFromStrError {
         /// The invalid character.
         character: char,
 
-        /// The offset of the invalid character.
+        /// The byte offset of the invalid character.
         offset: usize,
     },
+
+    /// The handle has an empty label at the given byte offset.
+    #[display("Account handle contains an empty label at offset {offset}")]
+    EmptyLabel { offset: usize },
+
+    /// The label at the given byte offset exceeds the length limit.
+    #[display(
+        "Account handle label at offset {offset} exceeds {maximum} bytes"
+    )]
+    LabelTooLong { offset: usize, maximum: usize, actual: usize },
+
+    /// A label starts or ends with the hyphen at the given byte offset.
+    #[display(
+        "Account handle label starts or ends with '-' at offset {offset}"
+    )]
+    BoundaryHyphen { offset: usize },
+
+    /// The final label must start with an ASCII letter.
+    #[display("Top-level domain must start with a letter, not '{character}'")]
+    InvalidTldStart { character: char, offset: usize },
+
+    /// The handle failed a check without a more specific error code.
+    #[display("Invalid AT Protocol handle")]
+    InvalidHandle,
 
     /// The account name is one of the [reserved](AccountName::RESERVED) names.
     #[display("Account name '{_0}' is reserved")]
@@ -139,6 +161,8 @@ impl AccountName {
         "search",
         "security",
         "settings",
+        "sign-in",
+        "sign-out",
         "signin",
         "signout",
         "signup",
@@ -161,6 +185,26 @@ impl AccountName {
             return Err(AccountNameFromStrError::TooLong);
         }
 
+        if s.contains('.') {
+            <&HandleStr>::try_from(s)?;
+        } else {
+            Self::validate_dotless_name(s)?;
+        }
+
+        let is_reserved = Self::RESERVED
+            .binary_search_by(|reserved| {
+                reserved.bytes().cmp(s.bytes().map(|b| b.to_ascii_lowercase()))
+            })
+            .is_ok();
+
+        if is_reserved {
+            return Err(AccountNameFromStrError::Reserved(SmolStr::new(s)));
+        }
+
+        Ok(())
+    }
+
+    fn validate_dotless_name(s: &str) -> Result<(), AccountNameFromStrError> {
         if let Some(character @ ('-' | '_')) = s.chars().next() {
             return Err(AccountNameFromStrError::InvalidFirstCharacter {
                 character,
@@ -177,16 +221,6 @@ impl AccountName {
                     offset,
                 });
             }
-        }
-
-        let is_reserved = Self::RESERVED
-            .binary_search_by(|reserved| {
-                reserved.bytes().cmp(s.bytes().map(|b| b.to_ascii_lowercase()))
-            })
-            .is_ok();
-
-        if is_reserved {
-            return Err(AccountNameFromStrError::Reserved(SmolStr::new(s)));
         }
 
         Ok(())
@@ -245,6 +279,24 @@ impl Deref for AccountName {
     }
 }
 
+impl schemars::JsonSchema for AccountName {
+    fn schema_name() -> Cow<'static, str> {
+        "AccountName".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": Self::MAX_LEN,
+            "oneOf": [
+                { "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+                { "pattern": AT_PROTO_HANDLE_PATTERN },
+            ],
+        })
+    }
+}
+
 #[cfg(feature = "sql")]
 impl sub60_sql::Encode for AccountName {
     type Sql<'a> = &'a str;
@@ -265,10 +317,36 @@ impl sub60_sql::Decode for AccountName {
     }
 }
 
+impl From<HandleError> for AccountNameFromStrError {
+    fn from(error: HandleError) -> Self {
+        match error {
+            HandleError::TooLong { .. } => Self::TooLong,
+            HandleError::EmptyLabel { position } => {
+                Self::EmptyLabel { offset: position }
+            },
+            HandleError::LabelTooLong { position, maximum, actual } => {
+                Self::LabelTooLong { offset: position, maximum, actual }
+            },
+            HandleError::BoundaryHyphen { position } => {
+                Self::BoundaryHyphen { offset: position }
+            },
+            HandleError::Character { character, position } => {
+                Self::InvalidCharacter { character, offset: position }
+            },
+            HandleError::TldStart { character, position } => {
+                Self::InvalidTldStart { character, offset: position }
+            },
+            _ => Self::InvalidHandle,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
     use std::hash::DefaultHasher;
+
+    use regex_lite::Regex;
 
     use super::*;
 
@@ -304,7 +382,7 @@ mod tests {
 
     #[test]
     fn cannot_be_reserved() {
-        for s in ["login", "Settings", "API"] {
+        for s in ["login", "Settings", "API", "sign-in", "Sign-In"] {
             assert_eq!(
                 s.parse::<AccountName>().unwrap_err(),
                 AccountNameFromStrError::Reserved(s.into()),
@@ -345,5 +423,109 @@ mod tests {
             hash_of(&(name("ab"), name("c"))),
             hash_of(&(name("a"), name("bc"))),
         );
+    }
+
+    #[test]
+    fn handles_preserve_case_and_compare_ignoring_case() {
+        let handle = name("Cache.Example.Org");
+
+        assert_eq!(handle.to_string(), "Cache.Example.Org");
+        assert_eq!(handle, name("cache.example.org"));
+        assert_eq!(hash_of(&handle), hash_of(&name("CACHE.EXAMPLE.ORG")));
+    }
+
+    #[test]
+    fn handle_errors_identify_the_offending_label_or_character() {
+        use AccountNameFromStrError as Error;
+
+        for (s, expected) in [
+            ("a..dev", Error::EmptyLabel { offset: 2 }),
+            ("a.-b.dev", Error::BoundaryHyphen { offset: 2 }),
+            ("foo-.dev", Error::BoundaryHyphen { offset: 3 }),
+            (
+                "my_account.dev",
+                Error::InvalidCharacter { character: '_', offset: 2 },
+            ),
+            ("a.1dev", Error::InvalidTldStart { character: '1', offset: 2 }),
+        ] {
+            assert_eq!(s.parse::<AccountName>(), Err(expected), "{s}");
+        }
+    }
+
+    #[test]
+    fn both_name_formats_share_the_same_length_limit() {
+        for mut s in [
+            "a".repeat(AccountName::MAX_LEN),
+            format!("{}.dev", "a".repeat(AccountName::MAX_LEN - 4)),
+        ] {
+            assert!(s.parse::<AccountName>().is_ok(), "{s}");
+
+            s.push('a');
+            assert_eq!(
+                s.parse::<AccountName>(),
+                Err(AccountNameFromStrError::TooLong),
+                "{s}",
+            );
+        }
+    }
+
+    #[test]
+    fn schema_matches_the_parser_for_both_name_formats() {
+        let schema =
+            serde_json::Value::from(schemars::schema_for!(AccountName));
+        assert_eq!(schema["type"], "string");
+        assert_eq!(schema["minLength"], 1);
+        assert_eq!(schema["maxLength"], AccountName::MAX_LEN);
+
+        let patterns: Vec<_> = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|branch| {
+                Regex::new(branch["pattern"].as_str().unwrap()).unwrap()
+            })
+            .collect();
+        assert_eq!(patterns.len(), 2);
+
+        let check = |s: &str, valid: bool| {
+            let matches = patterns.iter().filter(|re| re.is_match(s)).count();
+
+            assert_eq!(matches, usize::from(valid), "schema: {s:?}");
+            assert_eq!(
+                s.parse::<AccountName>().is_ok(),
+                valid,
+                "parser: {s:?}"
+            );
+        };
+
+        for s in [
+            "a",
+            "my_account",
+            "0-",
+            "a.b",
+            "noib3.dev",
+            "a-b.c.d",
+            "8.XN--test",
+            "Cache.Example.Org",
+        ] {
+            check(s, true);
+        }
+        for s in [
+            "",
+            "_foo",
+            "a!",
+            ".dev",
+            "foo.",
+            "a..b",
+            "my_account.dev",
+            "-a.b",
+            "a.b-",
+            "127.0.0.1",
+            "a.1com",
+            "café.dev",
+            "a.b\n",
+        ] {
+            check(s, false);
+        }
     }
 }

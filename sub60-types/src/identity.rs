@@ -9,7 +9,7 @@ use crate::{
 
 pub type IdentityId = ResourceId<Identity>;
 
-/// A way a user can log in to their account.
+/// A way a user can sign in to their account.
 #[derive(
     Debug,
     Clone,

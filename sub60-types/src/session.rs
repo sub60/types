@@ -9,7 +9,7 @@ use crate::{
 
 pub type SessionId = ResourceId<Session>;
 
-/// A user's login in a browser.
+/// A user's sign-in in a browser.
 #[derive(
     Debug,
     Clone,

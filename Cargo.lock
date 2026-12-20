@@ -14,6 +14,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "at_types"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6a44cd975d4d006b65ef9f77a65593a968fef6a3ba2a93476fb794ffe79e31c"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -742,6 +751,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
+
+[[package]]
 name = "rsqlite-vfs"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1056,11 +1071,13 @@ dependencies = [
 name = "sub60-types"
 version = "0.1.0"
 dependencies = [
+ "at_types",
  "cauchy",
  "crc32fast",
  "derive_more",
  "nix-types",
  "rand_core",
+ "regex-lite",
  "schemars",
  "serde",
  "serde_json",
