@@ -1,11 +1,14 @@
 use crate::{
     AnyResourceId,
+    CiBindingId,
+    Either,
     OperationPattern,
     PermissionPattern,
     Principal,
     Resource,
     ResourceKind,
     Timestamp,
+    UserId,
 };
 
 /// A principal's access to a resource.
@@ -23,7 +26,7 @@ pub struct Access {
     pub principal: Principal,
     pub permissions: Vec<PermissionPattern>,
     pub blocked: Vec<OperationPattern>,
-    pub created_by: Principal,
+    pub created_by: Either<UserId, CiBindingId>,
     pub created_at: Timestamp,
 }
 

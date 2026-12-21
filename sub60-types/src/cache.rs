@@ -2,10 +2,13 @@ use crate::{
     AccountId,
     Addressable,
     CacheName,
+    CiJobId,
+    Either,
     Resource,
     ResourceId,
     ResourceKind,
     Timestamp,
+    UserId,
 };
 
 pub type CacheId = ResourceId<Cache>;
@@ -39,6 +42,7 @@ pub struct Cache {
     /// Whether the cache is private on a plan that doesn't include private
     /// caches.
     pub suspended: bool,
+    pub created_by: Either<UserId, CiJobId>,
     pub created_at: Timestamp,
     /// The cache's usage, or `None` if the caller can't read the billing of the
     /// cache's account.

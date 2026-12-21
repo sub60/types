@@ -5,7 +5,6 @@ use crate::{
     Addressable,
     AnyResourceId,
     Expiration,
-    Principal,
     Resource,
     ResourceId,
     ResourceIdFromStrError,
@@ -32,7 +31,7 @@ pub struct Token {
     pub id: TokenId,
     pub parent_id: TokenOwner,
     pub description: String,
-    pub created_by: Principal,
+    pub created_by: UserId,
     pub created_at: Timestamp,
     pub expires_at: Expiration,
     /// A recent time the token authenticated a request, or `None` if it never

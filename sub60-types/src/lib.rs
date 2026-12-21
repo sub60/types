@@ -15,6 +15,7 @@ mod ci_job;
 mod commit_sha;
 mod currency;
 mod cursor;
+mod either;
 mod email_address;
 mod etag;
 mod expiration;
@@ -48,6 +49,7 @@ pub use ci_job::{CiJob, CiJobId, HostSoftware, HostSoftwareFromStrError};
 pub use commit_sha::{CommitSha, CommitShaFromStrError};
 pub use currency::{Currency, CurrencyFromStrError, Money};
 pub use cursor::Cursor;
+pub use either::Either;
 pub use email_address::{EmailAddress, EmailAddressFromStrError};
 pub use etag::{Etag, EtagFromStrError};
 pub use expiration::Expiration;
@@ -60,7 +62,7 @@ pub use invoice::{
     InvoiceStatus,
     Payment,
 };
-pub use path_info::PathInfo;
+pub use path_info::{PathCreator, PathInfo};
 pub use payment_method::{PaymentMethod, PaymentMethodId, PaymentMethodKind};
 pub use permission::{
     Action,

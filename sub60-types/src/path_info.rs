@@ -7,7 +7,17 @@ use nix_types::{
     StoreBasename,
 };
 
-use crate::{Resource, ResourceKind, Timestamp};
+use crate::{
+    CiJobId,
+    Either,
+    Resource,
+    ResourceKind,
+    RobotId,
+    Timestamp,
+    UserId,
+};
+
+pub type PathCreator = Either<CiJobId, Either<UserId, RobotId>>;
 
 /// Infos about a store path in a cache.
 #[derive(
@@ -29,6 +39,7 @@ pub struct PathInfo {
     pub compression: CompressionAlgorithm,
     pub file_hash: Nix32Digest<32>,
     pub file_size: NonZeroU64,
+    pub created_by: PathCreator,
     pub pushed_at: Timestamp,
 }
 

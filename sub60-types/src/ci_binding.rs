@@ -2,11 +2,11 @@ use crate::{
     Addressable,
     CacheId,
     Operation,
-    Principal,
     Resource,
     ResourceId,
     ResourceKind,
     Timestamp,
+    UserId,
 };
 
 pub type CiBindingId = ResourceId<CiBinding>;
@@ -26,7 +26,7 @@ pub struct CiBinding {
     pub parent_id: CacheId,
     pub jobs: CiJobs,
     pub permissions: Vec<Operation>,
-    pub created_by: Principal,
+    pub created_by: UserId,
     pub created_at: Timestamp,
 }
 

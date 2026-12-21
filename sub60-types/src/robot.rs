@@ -1,11 +1,11 @@
 use crate::{
     AccountId,
     Addressable,
-    Principal,
     Resource,
     ResourceId,
     ResourceKind,
     Timestamp,
+    UserId,
 };
 
 pub type RobotId = ResourceId<Robot>;
@@ -23,7 +23,7 @@ pub struct Robot {
     pub id: RobotId,
     pub parent_id: AccountId,
     pub description: String,
-    pub created_by: Principal,
+    pub created_by: UserId,
     pub created_at: Timestamp,
 }
 
