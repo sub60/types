@@ -2,8 +2,8 @@ use core::ops::Range;
 use core::str::FromStr;
 
 use crate::{
-    AccountId,
     Addressable,
+    BillingId,
     Money,
     PaidPlan,
     PaymentMethodKind,
@@ -26,7 +26,7 @@ pub type InvoiceId = ResourceId<Invoice>;
 )]
 pub struct Invoice {
     pub id: InvoiceId,
-    pub parent_id: AccountId,
+    pub parent_id: BillingId,
     pub created_at: Timestamp,
     pub reason: InvoiceReason,
     pub plan: PaidPlan,

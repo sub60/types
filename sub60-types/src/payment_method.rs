@@ -1,4 +1,4 @@
-use crate::{AccountId, Addressable, Resource, ResourceId, ResourceKind};
+use crate::{Addressable, BillingId, Resource, ResourceId, ResourceKind};
 
 pub type PaymentMethodId = ResourceId<PaymentMethod>;
 
@@ -13,7 +13,7 @@ pub type PaymentMethodId = ResourceId<PaymentMethod>;
 )]
 pub struct PaymentMethod {
     pub id: PaymentMethodId,
-    pub parent_id: AccountId,
+    pub parent_id: BillingId,
     #[serde(flatten)]
     pub kind: PaymentMethodKind,
 }

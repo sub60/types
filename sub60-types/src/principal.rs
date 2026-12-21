@@ -2,7 +2,6 @@ use core::fmt;
 use core::str::FromStr;
 
 use crate::{
-    AccountId,
     AnyResourceId,
     AnyoneId,
     CiJobId,
@@ -28,7 +27,6 @@ use crate::{
 #[schemars(untagged)]
 pub enum Principal {
     User(UserId),
-    Account(AccountId),
     Robot(RobotId),
     Anyone(AnyoneId),
     Session(SessionId),
@@ -40,7 +38,6 @@ impl fmt::Debug for Principal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::User(id) => id.fmt(f),
-            Self::Account(id) => id.fmt(f),
             Self::Robot(id) => id.fmt(f),
             Self::Anyone(id) => id.fmt(f),
             Self::Session(id) => id.fmt(f),
@@ -54,7 +51,6 @@ impl fmt::Display for Principal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::User(id) => id.fmt(f),
-            Self::Account(id) => id.fmt(f),
             Self::Robot(id) => id.fmt(f),
             Self::Anyone(id) => id.fmt(f),
             Self::Session(id) => id.fmt(f),
@@ -78,7 +74,6 @@ impl From<Principal> for AnyResourceId {
     fn from(principal: Principal) -> Self {
         match principal {
             Principal::User(id) => id.into(),
-            Principal::Account(id) => id.into(),
             Principal::Robot(id) => id.into(),
             Principal::Anyone(id) => id.into(),
             Principal::Session(id) => id.into(),
@@ -94,7 +89,6 @@ impl TryFrom<AnyResourceId> for Principal {
     fn try_from(id: AnyResourceId) -> Result<Self, Self::Error> {
         match id.kind() {
             ResourceKind::User => id.try_into().map(Self::User),
-            ResourceKind::Account => id.try_into().map(Self::Account),
             ResourceKind::Robot => id.try_into().map(Self::Robot),
             ResourceKind::Anyone => id.try_into().map(Self::Anyone),
             ResourceKind::Session => id.try_into().map(Self::Session),

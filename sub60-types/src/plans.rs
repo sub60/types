@@ -11,6 +11,23 @@ use core::str::FromStr;
     serde::Deserialize,
     schemars::JsonSchema,
 )]
+#[serde(untagged)]
+pub enum Plan {
+    Base(BasePlan),
+    Paid(PaidPlan),
+}
+
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum BasePlan {
     Free,

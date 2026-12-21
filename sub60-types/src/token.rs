@@ -2,7 +2,6 @@ use core::fmt;
 use core::str::FromStr;
 
 use crate::{
-    AccountId,
     Addressable,
     AnyResourceId,
     Expiration,
@@ -14,11 +13,12 @@ use crate::{
     ResourceKind,
     RobotId,
     Timestamp,
+    UserId,
 };
 
 pub type TokenId = ResourceId<Token>;
 
-/// A token acting as its account or robot.
+/// A token acting as its user or robot.
 #[derive(
     Debug,
     Clone,
@@ -40,7 +40,7 @@ pub struct Token {
     pub recently_used_at: Option<Timestamp>,
 }
 
-/// The personal account or robot a token acts as.
+/// The user or robot a token acts as.
 #[derive(
     Copy,
     Clone,
@@ -53,7 +53,7 @@ pub struct Token {
 )]
 #[schemars(untagged)]
 pub enum TokenOwner {
-    Account(AccountId),
+    User(UserId),
     Robot(RobotId),
 }
 
@@ -70,7 +70,7 @@ impl Addressable for Token {
 impl fmt::Debug for TokenOwner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Account(id) => id.fmt(f),
+            Self::User(id) => id.fmt(f),
             Self::Robot(id) => id.fmt(f),
         }
     }
@@ -79,7 +79,7 @@ impl fmt::Debug for TokenOwner {
 impl fmt::Display for TokenOwner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Account(id) => id.fmt(f),
+            Self::User(id) => id.fmt(f),
             Self::Robot(id) => id.fmt(f),
         }
     }
@@ -98,7 +98,7 @@ impl FromStr for TokenOwner {
 impl From<TokenOwner> for AnyResourceId {
     fn from(owner: TokenOwner) -> Self {
         match owner {
-            TokenOwner::Account(id) => id.into(),
+            TokenOwner::User(id) => id.into(),
             TokenOwner::Robot(id) => id.into(),
         }
     }
@@ -109,7 +109,7 @@ impl TryFrom<AnyResourceId> for TokenOwner {
 
     fn try_from(id: AnyResourceId) -> Result<Self, Self::Error> {
         match id.kind() {
-            ResourceKind::Account => id.try_into().map(Self::Account),
+            ResourceKind::User => id.try_into().map(Self::User),
             ResourceKind::Robot => id.try_into().map(Self::Robot),
             _ => Err(ResourceIdKindMismatchError),
         }

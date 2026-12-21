@@ -3,7 +3,6 @@
 use sub60_sql::sqlite::{InMemorySqlite, Sqlite};
 use sub60_sql::{Schema, sql, table, tables};
 use sub60_types::{
-    AccountId,
     CacheId,
     CacheName,
     CommitSha,
@@ -11,6 +10,7 @@ use sub60_types::{
     Principal,
     SecretTokenHash,
     Timestamp,
+    UserId,
 };
 
 struct Main;
@@ -47,7 +47,7 @@ const SCHEMA: &str = "
 fn values_roundtrip() {
     let id = CacheId::new([1; _]);
     let name = "cache".parse::<CacheName>().unwrap();
-    let principal = Principal::Account(AccountId::new([2; _]));
+    let principal = Principal::User(UserId::new([2; _]));
     let token_hash = SecretTokenHash::new([3; _]);
     let created_at = Timestamp::from_secs(1_700_000_000);
     let commit_sha = "0123456789abcdef0123456789abcdef01234567"

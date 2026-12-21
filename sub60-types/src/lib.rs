@@ -36,10 +36,10 @@ mod unique;
 mod user;
 
 pub use access::Access;
-pub use account::{Account, AccountId, AccountKind, AccountSummary};
+pub use account::{Account, AccountId};
 pub use account_name::{AccountName, AccountNameFromStrError};
 pub use anyone::{Anyone, AnyoneId};
-pub use billing::Billing;
+pub use billing::{Billing, BillingId, Subscription};
 pub use bounded_vec::{BoundedVec, BoundedVecTooLong};
 pub use cache::{Cache, CacheId, CacheUsage, PublicKey};
 pub use cache_name::{CacheName, CacheNameFromStrError};
@@ -79,6 +79,7 @@ pub use plans::{
     BasePlanFromStrError,
     PaidPlan,
     PaidPlanFromStrError,
+    Plan,
 };
 pub use principal::Principal;
 pub use resource::{

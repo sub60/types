@@ -1,9 +1,10 @@
-use crate::{AccountSummary, Addressable, Resource, ResourceId, ResourceKind};
+use crate::{Addressable, Resource, ResourceId, ResourceKind};
 
 pub type UserId = ResourceId<User>;
 
 #[derive(
     Debug,
+    Copy,
     Clone,
     PartialEq,
     Eq,
@@ -13,8 +14,6 @@ pub type UserId = ResourceId<User>;
 )]
 pub struct User {
     pub id: UserId,
-    /// The user's personal account, or `None` if it hasn't been created yet.
-    pub account: Option<AccountSummary>,
 }
 
 impl Resource for User {

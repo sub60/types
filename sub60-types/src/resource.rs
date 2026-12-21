@@ -6,6 +6,7 @@ use core::str::FromStr;
 use crate::{
     Account,
     Anyone,
+    Billing,
     Cache,
     CiBinding,
     CiJob,
@@ -135,9 +136,10 @@ impl ResourceKind {
     ];
 
     /// Every kind of resource that has IDs.
-    const WITH_IDS: [Self; 12] = [
+    const WITH_IDS: [Self; 13] = [
         kind_of::<Account>(),
         kind_of::<Anyone>(),
+        kind_of::<Billing>(),
         kind_of::<Cache>(),
         kind_of::<CiBinding>(),
         kind_of::<CiJob>(),
@@ -208,15 +210,17 @@ impl ResourceKind {
     /// Returns the kinds that a resource of this kind can have as its parent.
     pub const fn parents(self) -> &'static [Self] {
         match self {
-            Self::Account | Self::Anyone | Self::CiJob | Self::User => &[],
-            Self::Billing
-            | Self::Cache
-            | Self::Invoice
-            | Self::PaymentMethod
-            | Self::Robot => &[Self::Account],
+            Self::Account
+            | Self::Anyone
+            | Self::Billing
+            | Self::CiJob
+            | Self::User => &[],
+            Self::Cache | Self::Robot => &[Self::Account],
             Self::CiBinding | Self::StorePath => &[Self::Cache],
-            Self::Identity | Self::Session => &[Self::User],
-            Self::Token => &[Self::Account, Self::Robot],
+            Self::Identity => &[Self::User],
+            Self::Invoice | Self::PaymentMethod => &[Self::Billing],
+            Self::Session => &[Self::Identity],
+            Self::Token => &[Self::User, Self::Robot],
             Self::Access => &Self::WITH_IDS,
         }
     }
@@ -527,7 +531,7 @@ mod tests {
     use alloc::string::ToString;
 
     use super::*;
-    use crate::{AccountId, UserId};
+    use crate::{AccountId, BillingId, UserId};
 
     #[test]
     fn resource_names_round_trip() {
@@ -604,11 +608,13 @@ mod tests {
 
     #[test]
     fn any_resource_id_roundtrip() {
-        let id = AccountId::new(*b"0123456789abcde");
+        let id = BillingId::new(*b"0123456789abcde");
         let any = AnyResourceId::from(id);
+        assert!(any.to_string().starts_with('D'));
         assert_eq!(any.to_string(), id.to_string());
         assert_eq!(id.to_string().parse::<AnyResourceId>(), Ok(any));
-        assert_eq!(AccountId::from_bytes(any.to_bytes()), Ok(id));
+        assert_eq!(AnyResourceId::from_bytes(id.to_bytes()), Ok(any));
+        assert_eq!(BillingId::from_bytes(any.to_bytes()), Ok(id));
         assert_eq!(
             UserId::from_bytes(any.to_bytes()),
             Err(ResourceIdFromBytesError)
@@ -618,14 +624,14 @@ mod tests {
     #[test]
     fn any_resource_id_of_a_kind_without_ids_is_refused() {
         let mut bytes = AccountId::new(*b"0123456789abcde").to_bytes();
-        bytes[0] = ResourceKind::Billing as u8;
+        bytes[0] = ResourceKind::Access as u8;
         assert_eq!(
             AnyResourceId::from_bytes(bytes),
             Err(ResourceIdFromBytesError)
         );
 
         let mut text = AccountId::new(*b"0123456789abcde").to_string();
-        text.replace_range(..1, "D");
+        text.replace_range(..1, "5");
         assert_eq!(text.parse::<AnyResourceId>(), Err(ResourceIdFromStrError));
     }
 }

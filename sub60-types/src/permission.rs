@@ -473,24 +473,21 @@ impl sub60_sql::Decode for Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AccountId, InvoiceId};
+    use crate::{AccountId, BillingId, InvoiceId};
 
     #[test]
     fn permission_within_a_resource_that_cant_hold_it_is_refused() {
         let account_id = AnyResourceId::from(AccountId::new([0; _]));
+        let billing_id = AnyResourceId::from(BillingId::new([0; _]));
 
         let list_invoices =
             Operation { action: Action::List, resource: ResourceKind::Invoice };
 
-        assert!(Permission::try_new(list_invoices, account_id).is_ok());
-
-        let read_users =
-            Operation { action: Action::Read, resource: ResourceKind::User };
-
+        assert!(Permission::try_new(list_invoices, billing_id).is_ok());
         assert_eq!(
-            Permission::try_new(read_users, account_id),
+            Permission::try_new(list_invoices, account_id),
             Err(ResourceNotWithinError {
-                resource: ResourceKind::User,
+                resource: ResourceKind::Invoice,
                 within: ResourceKind::Account,
             })
         );
@@ -505,7 +502,7 @@ mod tests {
 
         let json = serde_json::json!({
             "resource": "invoice",
-            "within": account_id,
+            "within": billing_id,
         });
         assert!(serde_json::from_value::<PermissionPattern>(json).is_ok());
     }
