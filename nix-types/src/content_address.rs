@@ -4,14 +4,10 @@ use core::str::FromStr;
 use crate::NixHash;
 
 /// TODO: docs.
-#[derive(
-    Debug,
-    Copy,
-    Clone,
-    PartialEq,
-    Eq,
-    serde_with::SerializeDisplay,
-    serde_with::DeserializeFromStr,
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_with::SerializeDisplay, serde_with::DeserializeFromStr)
 )]
 pub struct ContentAddress {
     method: ContentAddressMethod,

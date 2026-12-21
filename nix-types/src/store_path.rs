@@ -12,12 +12,10 @@ use crate::{
 ///
 /// It consists of a store directory (usually `"/nix/store"`), a 32-character
 /// hash, and a name.
-#[derive(
-    Clone,
-    PartialEq,
-    Eq,
-    serde_with::SerializeDisplay,
-    serde_with::DeserializeFromStr,
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_with::SerializeDisplay, serde_with::DeserializeFromStr)
 )]
 pub struct StorePath<StoreDir = NixStoreLiteral> {
     store_dir: StoreDir,

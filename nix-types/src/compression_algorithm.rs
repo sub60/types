@@ -2,14 +2,10 @@ use core::fmt;
 use core::str::FromStr;
 
 /// TODO: docs.
-#[derive(
-    Debug,
-    Copy,
-    Clone,
-    PartialEq,
-    Eq,
-    serde_with::SerializeDisplay,
-    serde_with::DeserializeFromStr,
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_with::SerializeDisplay, serde_with::DeserializeFromStr)
 )]
 pub enum CompressionAlgorithm {
     /// TODO: docs.
@@ -25,9 +21,8 @@ pub enum CompressionAlgorithm {
 }
 
 /// The file extension produced by a given [`CompressionAlgorithm`].
-#[derive(
-    Debug, Copy, Clone, PartialEq, Eq, Hash, serde_with::DeserializeFromStr,
-)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde_with::DeserializeFromStr))]
 pub enum CompressionExtension {
     /// TODO: docs.
     Bzip2,

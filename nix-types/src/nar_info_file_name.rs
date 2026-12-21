@@ -4,7 +4,8 @@ use core::str::FromStr;
 use crate::{StoreHash, StoreHashFromStrError};
 
 /// A parsed NARInfo file name of the form `{store_hash}.narinfo`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_with::DeserializeFromStr)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde_with::DeserializeFromStr))]
 pub struct NarInfoFileName {
     /// The store hash in the file name.
     pub store_hash: StoreHash,

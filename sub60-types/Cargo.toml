@@ -11,7 +11,7 @@ at_types = { workspace = true }
 cauchy = { workspace = true }
 crc32fast = { workspace = true }
 derive_more = { workspace = true, features = ["display"] }
-nix-types = { workspace = true, features = ["schemars"] }
+nix-types = { workspace = true, features = ["schemars", "serde"] }
 rand_core = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

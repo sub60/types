@@ -22,7 +22,7 @@ use crate::{
     schemars::JsonSchema,
 )]
 pub struct Access {
-    pub parent_id: AnyResourceId,
+    pub resource: AnyResourceId,
     pub principal: Principal,
     pub permissions: Vec<PermissionPattern>,
     pub blocked: Vec<OperationPattern>,

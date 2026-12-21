@@ -5,6 +5,7 @@ edition.workspace = true
 
 [features]
 schemars = ["dep:schemars"]
+serde = ["dep:serde_with"]
 sql = ["dep:sub60-sql"]
 
 [dependencies]
@@ -14,14 +15,15 @@ derive_more = { workspace = true, features = ["display"] }
 ed25519-dalek = { workspace = true }
 memchr = { workspace = true }
 rand_core = { workspace = true }
-serde_with = { workspace = true }
 smallvec = { workspace = true }
-smol_str = { workspace = true, features = ["serde"] }
+smol_str = { workspace = true }
 
 schemars = { workspace = true, optional = true }
+serde_with = { workspace = true, optional = true }
 sub60-sql = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 sub60-sql = { workspace = true, features = ["sqlite-in-memory"] }
 
 [lints]

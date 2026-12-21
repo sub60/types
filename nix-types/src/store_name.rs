@@ -7,7 +7,8 @@ use smol_str::SmolStr;
 ///
 /// This is the part of a store path that comes after the hash and a dash, e.g
 /// `"hello"` in `"/nix/store/0123456789abcdfghijklmnpqrsvwxyz-hello"`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_with::DeserializeFromStr)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde_with::DeserializeFromStr))]
 pub struct StoreName(SmolStr);
 
 /// Parses a string into a [`StoreName`] at compile time.

@@ -9,14 +9,17 @@ use crate::WithRef;
 /// TODO: docs.
 pub type CacheSigningKey = KeyOrSignature<ed25519_dalek::SigningKey>;
 
-/// TODO: docs.
+/// A named Ed25519 public key to be used in Nix's `trusted-public-keys`.
 pub type CachePublicKey = KeyOrSignature<ed25519_dalek::VerifyingKey>;
 
 /// TODO: docs.
 pub type Signature = KeyOrSignature<ed25519_dalek::Signature>;
 
-/// TODO: docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_with::SerializeDisplay, serde_with::DeserializeFromStr)
+)]
 pub struct KeyOrSignature<KeyOrSig> {
     name: KeyOrSignatureName,
     key_or_sig: KeyOrSig,
@@ -185,6 +188,21 @@ impl PartialEq<str> for KeyOrSignatureName {
 impl PartialEq<&str> for KeyOrSignatureName {
     fn eq(&self, other: &&str) -> bool {
         self == *other
+    }
+}
+
+#[cfg(feature = "schemars")]
+impl schemars::JsonSchema for CachePublicKey {
+    fn schema_name() -> alloc::borrow::Cow<'static, str> {
+        "CachePublicKey".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A public key for Nix's `trusted-public-keys`.",
+            "type": "string",
+            "pattern": "^[^:]+:[A-Za-z0-9+/]{43}=$",
+        })
     }
 }
 

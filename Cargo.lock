@@ -644,6 +644,7 @@ dependencies = [
  "memchr",
  "rand_core",
  "schemars",
+ "serde_json",
  "serde_with",
  "smallvec",
  "smol_str",

@@ -11,14 +11,10 @@ use crate::{
 
 /// A parsed NAR file name of the form `{file_hash}.nar` or
 /// `{file_hash}.nar.{ext}`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Hash,
-    serde_with::SerializeDisplay,
-    serde_with::DeserializeFromStr,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_with::SerializeDisplay, serde_with::DeserializeFromStr)
 )]
 pub struct NarFileName {
     /// The SHA-256 hash of the (possibly compressed) NAR file.

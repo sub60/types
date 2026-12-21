@@ -1,4 +1,5 @@
 use alloc::borrow::Cow;
+use core::cmp::Ordering;
 use core::fmt;
 use core::marker::PhantomData;
 use core::str::FromStr;
@@ -39,6 +40,8 @@ pub trait Addressable: Resource + Sized {
     Clone,
     PartialEq,
     Eq,
+    PartialOrd,
+    Ord,
     Hash,
     schemars::JsonSchema,
     serde_with::SerializeDisplay,
@@ -63,13 +66,13 @@ pub enum ResourceKind {
     Session = 9,
     StorePath = 14,
     Token = 4,
+    Usage = 15,
     User = 0,
 }
 
 #[derive(
     cauchy::Copy,
     cauchy::Clone,
-    cauchy::PartialEq,
     cauchy::Eq,
     cauchy::Hash,
     serde_with::SerializeDisplay,
@@ -82,6 +85,8 @@ pub struct ResourceId<R: Addressable>([u8; 15], PhantomData<fn() -> R>);
     Clone,
     PartialEq,
     Eq,
+    PartialOrd,
+    Ord,
     Hash,
     schemars::JsonSchema,
     serde_with::SerializeDisplay,
@@ -117,7 +122,7 @@ pub struct ResourceIdKindMismatchError;
 
 impl ResourceKind {
     /// Every kind of resource.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Access,
         Self::Account,
         Self::Anyone,
@@ -132,6 +137,7 @@ impl ResourceKind {
         Self::Session,
         Self::StorePath,
         Self::Token,
+        Self::Usage,
         Self::User,
     ];
 
@@ -168,6 +174,7 @@ impl ResourceKind {
             Self::Session => "session",
             Self::StorePath => "store_path",
             Self::Token => "token",
+            Self::Usage => "usage",
             Self::User => "user",
         }
     }
@@ -215,7 +222,7 @@ impl ResourceKind {
             | Self::Billing
             | Self::CiJob
             | Self::User => &[],
-            Self::Cache | Self::Robot => &[Self::Account],
+            Self::Cache | Self::Robot | Self::Usage => &[Self::Account],
             Self::CiBinding | Self::StorePath => &[Self::Cache],
             Self::Identity => &[Self::User],
             Self::Invoice | Self::PaymentMethod => &[Self::Billing],
@@ -327,6 +334,28 @@ impl<R: Addressable> fmt::Display for ResourceId<R> {
 impl fmt::Display for AnyResourceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_id(self.kind, &self.random, f)
+    }
+}
+
+impl<R: Addressable, S: Addressable> PartialEq<ResourceId<S>>
+    for ResourceId<R>
+{
+    fn eq(&self, other: &ResourceId<S>) -> bool {
+        AnyResourceId::from(*self) == AnyResourceId::from(*other)
+    }
+}
+
+impl<R: Addressable, S: Addressable> PartialOrd<ResourceId<S>>
+    for ResourceId<R>
+{
+    fn partial_cmp(&self, other: &ResourceId<S>) -> Option<Ordering> {
+        AnyResourceId::from(*self).partial_cmp(&AnyResourceId::from(*other))
+    }
+}
+
+impl<R: Addressable> Ord for ResourceId<R> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.cmp(&other.0)
     }
 }
 
@@ -564,6 +593,22 @@ mod tests {
         assert_eq!(bytes[0], 1);
         assert_eq!(AccountId::from_bytes(bytes), Ok(id));
         assert_eq!(UserId::from_bytes(bytes), Err(ResourceIdFromBytesError));
+    }
+
+    #[test]
+    fn ids_sort_by_kind_then_random_bytes() {
+        let user = UserId::new([0xff; 15]);
+        let first = AccountId::new([0; 15]);
+        let last = AccountId::new([0xff; 15]);
+
+        assert!(user < first);
+        assert_ne!(user, last);
+        assert_eq!(first.cmp(&last), Ordering::Less);
+
+        let mut ids: [AnyResourceId; 3] =
+            [last.into(), user.into(), first.into()];
+        ids.sort();
+        assert_eq!(ids, [user.into(), first.into(), last.into()]);
     }
 
     #[test]
