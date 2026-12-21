@@ -4,13 +4,13 @@ use crate::{
     Addressable,
     BasePlan,
     EmailAddress,
-    Money,
     PaidPlan,
     PaymentMethodId,
     Plan,
     Resource,
     ResourceId,
     ResourceKind,
+    Terms,
     Timestamp,
 };
 
@@ -31,6 +31,7 @@ pub struct Billing {
     pub email: Option<EmailAddress>,
     pub default_payment_method_id: Option<PaymentMethodId>,
     pub base_plan: BasePlan,
+    pub base_terms: Terms,
     pub subscription: Option<Subscription>,
 }
 
@@ -45,10 +46,7 @@ pub struct Billing {
 )]
 pub struct Subscription {
     pub plan: PaidPlan,
-    pub price: Money,
-    /// The price of a GiB-month of cache storage beyond the plan's included
-    /// amount, or `None` if the subscription doesn't allow overages.
-    pub storage_overage_price: Option<Money>,
+    pub terms: Terms,
     pub current_period: Range<Timestamp>,
     pub max_overage_bytes: u64,
     /// The plan the subscription renews to, or `None` if it ends after the
@@ -61,6 +59,14 @@ impl Billing {
         match &self.subscription {
             Some(subscription) => Plan::Paid(subscription.plan),
             None => Plan::Base(self.base_plan),
+        }
+    }
+
+    /// The [current plan](Self::plan)'s terms.
+    pub const fn terms(&self) -> &Terms {
+        match &self.subscription {
+            Some(subscription) => &subscription.terms,
+            None => &self.base_terms,
         }
     }
 }
