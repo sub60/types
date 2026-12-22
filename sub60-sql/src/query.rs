@@ -419,9 +419,8 @@ fn push_sql<D: SqlDialect>(
                 // Otherwise columns with the same name would overwrite each
                 // other.
                 //
-                // TODO: remove these aliases once Cloudflare stabilizes D1's
-                // JSRPC binding API and we use it to read batch results by
-                // position.
+                // TODO: remove these aliases once Cloudflare stabilizes the
+                // d1_binding_jsrpc compatibility flag.
                 let slot = fields.slot;
                 let mut index = 0;
                 (fields.columns)(&mut |source, name| {
@@ -473,7 +472,12 @@ mod tests {
         type Dialect = Sqlite;
     }
 
-    crate::table!(users { id: i64, name: str });
+    crate::table!(users {
+        id: i64,
+        name: str,
+        #[named_only]
+        rowid: i64
+    });
     crate::tables!(Users: users);
 
     #[test]
@@ -485,6 +489,25 @@ mod tests {
         assert_eq!(
             stmt.raw.to_sql(),
             r#"SELECT "u"."id" AS "p0.0", "u"."id" AS "p0.1", "u"."name" AS "p1.0" FROM users AS u WHERE u.id = ?1"#,
+        );
+    }
+
+    #[test]
+    fn sql_aliases_only_repeated_column_names() {
+        let stmt: Statement<Users, _, _, _> = crate::sql!(
+            SELECT
+                a.id,
+                b.id,
+                b.rowid,
+                a.name,
+                b.name AS name,
+                NULL {: Option<i64>},
+                NULL {: Option<i64>}
+            FROM users AS a JOIN users AS b ON b.id = a.id
+        );
+        assert_eq!(
+            stmt.raw.to_sql(),
+            r#"SELECT a.id, b.id AS "c.1", b.rowid AS "c.2", a.name AS "c.3", b.name AS name, NULL, NULL AS "c.6" FROM users AS a JOIN users AS b ON b.id = a.id"#,
         );
     }
 

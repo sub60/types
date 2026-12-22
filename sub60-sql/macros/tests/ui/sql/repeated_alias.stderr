@@ -1,0 +1,5 @@
+error: another column already has the alias `key`
+  --> tests/ui/sql/repeated_alias.rs:15:28
+   |
+15 |     sql!(SELECT id AS key, name AS key FROM users).all()
+   |                            ^^^^

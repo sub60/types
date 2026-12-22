@@ -148,6 +148,12 @@ impl Db for D1 {
                 locations.push(statement.location());
             }
 
+            // We only use `batch()` for several statements because it returns
+            // rows as objects, otherwise a single statement would also lose the
+            // columns whose names repeat.
+            //
+            // TODO: run every batch with the binding's query() method once
+            // Cloudflare stabilizes the d1_binding_jsrpc compatibility flag.
             let result_sets = if locations.is_empty() {
                 Vec::new()
             } else if let [location] = *locations {
@@ -239,6 +245,9 @@ impl Rows for D1Rows {
                         // 2^32 - 2 without leading zeros because JS objects put
                         // those keys before the others, otherwise the row's
                         // values would be read out of order.
+                        //
+                        // TODO: remove this once Cloudflare stabilizes the
+                        // d1_binding_jsrpc compatibility flag.
                         let is_integer = key
                             .bytes()
                             .all(|b| b.is_ascii_digit())

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use proc_macro2::{
     Delimiter,
@@ -23,6 +23,7 @@ use crate::infer::{self, Output, Primitive, Term};
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut sql = Sql {
         fragments: vec![String::new()],
+        fragment_offsets: vec![0],
         binds: Vec::new(),
         output_annotations: Vec::new(),
         lookups: HashMap::new(),
@@ -213,6 +214,12 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                  column after a colon, like `{id: i64}` or `{id: users.id}`",
             )),
         }
+    }
+
+    if let Some(outputs) = &inference.outputs
+        && let Err(error) = sql.alias_repeated_outputs(outputs)
+    {
+        errors.push(error);
     }
 
     let with_columns = match inference.outputs {
@@ -556,6 +563,8 @@ fn function_type(
 
 struct Sql {
     fragments: Vec<String>,
+    /// The offset in `text` where each fragment starts.
+    fragment_offsets: Vec<usize>,
     binds: Vec<Bind>,
     output_annotations: Vec<OutputAnnotation>,
     /// The bindings that hold the types of the columns the statement looks
@@ -813,6 +822,87 @@ impl Bind {
 }
 
 impl Sql {
+    /// Adds an alias to each output column that would otherwise have the same
+    /// name as another one.
+    ///
+    /// Returns an error if the statement itself gives two columns the same
+    /// alias.
+    fn alias_repeated_outputs(
+        &mut self,
+        outputs: &[Output],
+    ) -> syn::Result<()> {
+        // Repeated names are valid SQL. We only alias them to get around a
+        // limitation of D1, whose batches return rows as objects keyed by
+        // column name. Otherwise columns with the same name would overwrite
+        // each other.
+        //
+        // TODO: remove these aliases once the d1_binding_jsrpc flag is
+        // stabilized.
+        let mut names = HashSet::new();
+
+        for output in outputs.iter().filter(|output| output.is_aliased) {
+            let name = output.name.as_deref().unwrap_or_default();
+            if !names.insert(name.to_ascii_lowercase()) {
+                return Err(syn::Error::new(
+                    self.span_at(output.span.start),
+                    format!("another column already has the alias `{name}`"),
+                ));
+            }
+        }
+
+        let mut aliases = Vec::new();
+
+        for (index, output) in outputs.iter().enumerate() {
+            let is_projection = matches!(
+                output.term,
+                Term::Bind(bind) if matches!(
+                    self.binds[bind].kind,
+                    BindKind::Projection(_),
+                ),
+            );
+
+            if output.is_aliased
+                || is_projection
+                || matches!(output.term, Term::Wildcard)
+            {
+                continue;
+            }
+
+            let start = self.offset_at(output.span.start);
+            let end = self.output_end(start);
+
+            // SQLite names an expression after its SQL.
+            let name = output
+                .name
+                .as_deref()
+                .unwrap_or(&self.text[start..end])
+                .to_ascii_lowercase();
+
+            // SQLite names a rowid after the table's `INTEGER PRIMARY KEY`. We
+            // always alias it because the macro doesn't know that column's
+            // name.
+            let is_rowid = matches!(name.as_str(), "rowid" | "oid" | "_rowid_");
+
+            if (is_rowid && outputs.len() > 1) || !names.insert(name) {
+                aliases.push((index, end));
+            }
+        }
+
+        // The last alias goes in first because each one moves the text after
+        // it.
+        for (index, end) in aliases.into_iter().rev() {
+            let fragment =
+                self.fragment_offsets.partition_point(|offset| *offset <= end)
+                    - 1;
+            self.fragments[fragment].insert_str(
+                end - self.fragment_offsets[fragment],
+                &format!(r#" AS "c.{index}""#),
+            );
+        }
+
+        Ok(())
+    }
+
     /// Refers to a binding of the expansion from the token at `location`.
     fn binding_at(&self, binding: &Ident, location: Location) -> TokenStream {
         // The binding is named with the token's location because errors about
@@ -897,7 +987,7 @@ impl Sql {
                 .filter(|(_, start)| *start <= annotation.offset)
                 .max_by_key(|(_, start)| *start)
                 .filter(|(_, start)| {
-                    !self.ends_output(*start, annotation.offset)
+                    annotation.offset <= self.output_end(*start)
                 });
             match target {
                 Some((index, _)) if annotations[index].is_none() => {
@@ -983,60 +1073,6 @@ impl Sql {
         self.fragments.last_mut().expect("there's always a fragment")
     }
 
-    /// Returns whether a comma or a clause outside of parentheses appears in
-    /// `text` between the offsets `start` and `end`.
-    fn ends_output(&self, start: usize, end: usize) -> bool {
-        const CLAUSES: [&str; 10] = [
-            "EXCEPT",
-            "FROM",
-            "GROUP",
-            "HAVING",
-            "INTERSECT",
-            "LIMIT",
-            "ORDER",
-            "UNION",
-            "WHERE",
-            "WINDOW",
-        ];
-
-        let mut depth = 0_usize;
-        let mut ended = false;
-
-        let pieces = self
-            .pieces
-            .iter()
-            .map(|(offset, _)| *offset)
-            .filter(|offset| *offset >= start && *offset < end);
-
-        for offset in pieces {
-            let rest = &self.text[offset..];
-            let word = rest
-                .split(|char: char| !char.is_alphanumeric() && char != '_')
-                .next()
-                .unwrap_or_default();
-            if rest.starts_with('(') {
-                depth += 1;
-            } else if rest.starts_with(')') {
-                // A subquery's span starts inside its parentheses. A closing
-                // parenthesis without an opening one ends the subquery, so the
-                // commas and clauses before it were the subquery's own.
-                if depth == 0 {
-                    ended = false;
-                }
-                depth = depth.saturating_sub(1);
-            } else if depth == 0
-                && (rest.starts_with(',')
-                    || CLAUSES
-                        .iter()
-                        .any(|clause| word.eq_ignore_ascii_case(clause)))
-            {
-                ended = true;
-            }
-        }
-
-        ended
-    }
-
     /// Returns the byte offset of a location in `text`.
     fn offset_at(&self, location: Location) -> usize {
         // The parser counts lines and columns of characters from 1.
@@ -1052,6 +1088,57 @@ impl Sql {
             };
         }
         self.text.len()
+    }
+
+    /// Returns the offset in `text` where the output column containing the
+    /// offset `start` ends.
+    fn output_end(&self, start: usize) -> usize {
+        const CLAUSES: [&str; 9] = [
+            "EXCEPT",
+            "FROM",
+            "GROUP",
+            "HAVING",
+            "INTERSECT",
+            "LIMIT",
+            "ORDER",
+            "UNION",
+            "WHERE",
+        ];
+
+        let mut depth = 0_usize;
+        let mut previous = "";
+
+        // The depth is counted from the start of the statement because the span
+        // of a subquery starts inside its parentheses.
+        for (offset, _) in &self.pieces {
+            let rest = &self.text[*offset..];
+            let word = rest
+                .split(|char: char| !char.is_alphanumeric() && char != '_')
+                .next()
+                .unwrap_or_default();
+
+            if rest.starts_with(['(', '[']) {
+                depth += 1;
+            } else if rest.starts_with([')', ']']) {
+                depth = depth.saturating_sub(1);
+            } else if depth == 0 && *offset > start {
+                // The `FROM` of an `IS DISTINCT FROM` doesn't start a clause.
+                let is_operator = word.eq_ignore_ascii_case("FROM")
+                    && previous.eq_ignore_ascii_case("DISTINCT");
+
+                let is_clause = CLAUSES
+                    .iter()
+                    .any(|clause| word.eq_ignore_ascii_case(clause));
+
+                if rest.starts_with([',', ';']) || is_clause && !is_operator {
+                    return self.text[..*offset].trim_end().len();
+                }
+            }
+
+            previous = word;
+        }
+
+        self.text.trim_end().len()
     }
 
     /// Turns a parse error into a compile error at the token where parsing
@@ -1102,6 +1189,7 @@ impl Sql {
             span: group.span(),
         });
         self.fragments.push(String::new());
+        self.fragment_offsets.push(self.text.len());
         self.is_empty = false;
         self.glue_next = false;
 
@@ -1162,6 +1250,7 @@ impl Sql {
         self.text.push_str(&format!("?{}", self.binds.len() + 1));
         self.binds.push(bind);
         self.fragments.push(String::new());
+        self.fragment_offsets.push(self.text.len());
         self.is_empty = false;
         self.glue_next = false;
 

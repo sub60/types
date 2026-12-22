@@ -133,6 +133,8 @@ pub(crate) struct BoundCte {
 pub(crate) struct Output {
     /// The name that other queries refer to the column by.
     pub(crate) name: Option<String>,
+    /// Whether the name was written with `AS`.
+    pub(crate) is_aliased: bool,
     pub(crate) term: Term,
     /// The span of the column's item in the `SELECT` or `RETURNING` list.
     pub(crate) span: Span,
@@ -368,6 +370,7 @@ impl Inference {
             .enumerate()
             .map(|(index, column)| Output {
                 name: Some(column.name.value.clone()),
+                is_aliased: false,
                 term: Term::BoundColumn {
                     bind,
                     index,
@@ -901,7 +904,11 @@ impl Inference {
                     // A column without an alias is named after the column it
                     // reads, if it reads one.
                     ast::SelectItem::UnnamedExpr(expr) => {
-                        let name = match expr {
+                        let mut column = expr;
+                        while let ast::Expr::Nested(inner) = column {
+                            column = inner;
+                        }
+                        let name = match column {
                             ast::Expr::Identifier(ident) => Some(&ident.value),
                             ast::Expr::CompoundIdentifier(parts) => {
                                 parts.last().map(|ident| &ident.value)
@@ -921,7 +928,9 @@ impl Inference {
                         (None, Term::Wildcard)
                     },
                 };
-                Output { name, term, span: item.span() }
+                let is_aliased =
+                    matches!(item, ast::SelectItem::ExprWithAlias { .. });
+                Output { name, is_aliased, term, span: item.span() }
             })
             .collect()
     }
@@ -1173,6 +1182,7 @@ impl Inference {
                     let source = if name == "json_each" || name == "json_tree" {
                         let column = |name: &str, term| Output {
                             name: Some(name.to_owned()),
+                            is_aliased: false,
                             term,
                             span: factor.span(),
                         };
