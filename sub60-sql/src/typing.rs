@@ -86,6 +86,23 @@ pub trait ColumnSql {
     type Owned;
 }
 
+/// A trait for the two answers to whether a value can be NULL.
+pub trait Nullability {
+    const CAN_BE_NULL: bool;
+
+    /// Whether this value and one with the nullability `N` can both be NULL.
+    type And<N: Nullability>: Nullability;
+
+    /// `T` if this value can be NULL, and `Option<T>` if it can't.
+    type OrNull<T>;
+}
+
+/// The nullability of values that can be NULL.
+pub enum CanBeNull {}
+
+/// The nullability of values that can't be NULL.
+pub enum NotNull {}
+
 pub struct Char<const C: char>;
 
 pub trait CheckType {
@@ -178,7 +195,7 @@ pub trait Arithmetic<T> {
 /// A trait for the SQL types equal to `T`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` and `{T}` have different SQL types",
-    label = "the branches return values of different types"
+    label = "both values need to have the same SQL type"
 )]
 pub trait SameAs<T: ?Sized> {}
 
@@ -504,6 +521,8 @@ impl Encode for Any {
 }
 
 impl SqlType for Any {
+    type Nullability = CanBeNull;
+
     fn into_value<'a>(self) -> Value<'a> {
         match self {}
     }
@@ -614,6 +633,20 @@ macro_rules! cons {
 pub(crate) use cons;
 
 impl<T: Table> Table for Option<T> {}
+
+impl Nullability for CanBeNull {
+    const CAN_BE_NULL: bool = true;
+
+    type And<N: Nullability> = N;
+    type OrNull<T> = T;
+}
+
+impl Nullability for NotNull {
+    const CAN_BE_NULL: bool = false;
+
+    type And<N: Nullability> = Self;
+    type OrNull<T> = Option<T>;
+}
 
 impl<T> Sources for PhantomData<T> {
     type Tables = T;

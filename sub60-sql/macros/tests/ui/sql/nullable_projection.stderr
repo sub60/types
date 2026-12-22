@@ -1,0 +1,15 @@
+error[E0277]: the selected fields don't match the table aliases
+  --> tests/ui/sql/nullable_projection.rs:16:22
+   |
+16 |         SELECT {r => users::name} FROM users AS u
+   |                ------^^^^^^^^^^^-
+   |                |     |
+   |                |     these fields can't be read from `Option<_>`
+   |                required by a bound introduced by this call
+   |
+   = help: the trait `Projection<Option<_>>` is not implemented for `Column<users, (sub60_sql::typing::Char<'n'>, sub60_sql::typing::Char<'a'>, sub60_sql::typing::Char<'m'>, sub60_sql::typing::Char<'e'>), String>`
+note: required by a bound in `sub60_sql::typing::project`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn project<S: Sources, P: Projection<S::Tables>>(
+   |                               ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `project`

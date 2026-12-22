@@ -159,9 +159,30 @@ fn term_type(term: &Term, schema: &Type) -> Option<TokenStream> {
                     as ::sub60_sql::typing::HasFunction<#name, #list>>::Output
             }
         },
+        Term::Union { left, right, .. } => {
+            if let Term::Null = **left {
+                let right = column_sql(&term_type(right, schema)?);
+                return Some(quote!(::core::option::Option<#right::NonNull>));
+            }
+            let left_type = term_type(left, schema)?;
+            let left = column_sql(&left_type);
+            if let Term::Null = **right {
+                return Some(quote!(::core::option::Option<#left::NonNull>));
+            }
+            // A right side without a type leaves the column with the left
+            // side's, like in `sql!`.
+            match term_type(right, schema) {
+                Some(right) => {
+                    let right = column_sql(&right);
+                    quote!(#left::Like<#right::Like<#left::NonNull>>)
+                },
+                None => left_type,
+            }
+        },
         Term::Bind(_)
         | Term::Position { .. }
         | Term::BoundColumn { .. }
+        | Term::Null
         | Term::Wildcard
         | Term::Unknown => return None,
     })

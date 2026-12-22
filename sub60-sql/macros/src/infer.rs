@@ -85,8 +85,6 @@ pub(crate) struct Inference {
     pub(crate) bound_ctes: Vec<BoundCte>,
     /// The names of the statement's CTEs and their locations.
     pub(crate) cte_names: Vec<(String, Location)>,
-    /// The terms of the scalar subqueries walked so far, keyed by their span.
-    subqueries: HashMap<Span, Term>,
     /// The common table expressions in scope and their columns, if the macro
     /// knows them. A recursive one has no columns while its own body is
     /// walked.
@@ -184,6 +182,10 @@ pub(crate) enum Term {
     /// A term that can be NULL even when the term inside isn't, like a scalar
     /// subquery that returns no row.
     Optional(Box<Self>),
+    /// A column of a `UNION`, whose values come from both sides.
+    Union { left: Box<Self>, right: Box<Self>, location: Location },
+    /// The `NULL` literal.
+    Null,
     /// A `*`.
     Wildcard,
     /// An expression whose type the macro can't infer.
@@ -283,11 +285,11 @@ impl Inference {
         value: &ast::Expr,
         scope: &Scope<'_>,
     ) {
-        self.expr(value, scope);
-        self.bind(value, &target);
+        let value = self.expr(value, scope);
+        self.bind(&value, &target);
         self.comparisons.push(Comparison {
             left: target,
-            right: self.term(value, scope),
+            right: value,
             location,
         });
     }
@@ -319,13 +321,20 @@ impl Inference {
         }
     }
 
-    /// Records that the bind in `expr`, if `expr` is one, takes the type of
-    /// `term`.
-    fn bind(&mut self, expr: &ast::Expr, term: &Term) {
-        if let Some(index) = placeholder(expr)
-            && !matches!(term, Term::Unknown | Term::Wildcard)
-        {
-            self.binds.entry(index).or_insert_with(|| term.clone());
+    /// Records that the binds that `value` comes from take the type of `term`.
+    fn bind(&mut self, value: &Term, term: &Term) {
+        if matches!(term, Term::Null | Term::Unknown | Term::Wildcard) {
+            return;
+        }
+        match value {
+            Term::Bind(index) => {
+                self.binds.entry(*index).or_insert_with(|| term.clone());
+            },
+            Term::Union { left, right, .. } => {
+                self.bind(left, term);
+                self.bind(right, term);
+            },
+            _ => {},
         }
     }
 
@@ -399,21 +408,15 @@ impl Inference {
         }
     }
 
-    /// Records that `left` and `right` are compared.
-    fn compare(
-        &mut self,
-        left: &ast::Expr,
-        right: &ast::Expr,
-        scope: &Scope<'_>,
-    ) {
-        let (left_term, right_term) =
-            (self.term(left, scope), self.term(right, scope));
-        self.bind(left, &right_term);
-        self.bind(right, &left_term);
+    /// Records that `left` and `right` are compared. Errors about the two point
+    /// at `location`.
+    fn compare(&mut self, left: &Term, right: &Term, location: Location) {
+        self.bind(left, right);
+        self.bind(right, left);
         self.comparisons.push(Comparison {
-            left: left_term,
-            right: right_term,
-            location: left.span().start,
+            left: left.clone(),
+            right: right.clone(),
+            location,
         });
     }
 
@@ -432,138 +435,210 @@ impl Inference {
         }
 
         let returning = delete.returning.as_deref().unwrap_or(&[]);
-        self.projection(returning, &scope);
-        self.outputs_of(returning, &scope)
+        self.projection(returning, &scope)
     }
 
+    /// Walks an expression and returns its term.
     #[expect(clippy::too_many_lines)]
-    fn expr(&mut self, expr: &ast::Expr, scope: &Scope<'_>) {
-        if let Some(mut reference) = resolve(expr, scope) {
-            while let Reference::Nullable(inner) = reference {
-                reference = *inner;
-            }
-            match reference {
-                Reference::Column(column) => self.columns.push(column),
-                // The subquery or the CTE already checked its columns.
-                Reference::Derived(_)
-                | Reference::Untyped
-                | Reference::Nullable(_) => {},
-                Reference::Error(location, message) => {
-                    self.errors.push((location, message));
-                },
-            }
-            return;
+    fn expr(&mut self, expr: &ast::Expr, scope: &Scope<'_>) -> Term {
+        if let Some(index) = placeholder(expr) {
+            return Term::Bind(index);
         }
 
-        // The arms below walk an expression's children before comparing them
-        // because the term of a scalar subquery comes from its walk.
+        if let Some(reference) = resolve(expr, scope) {
+            return self.reference(reference);
+        }
+
+        let condition = |left: Term, right: Term| {
+            Term::Condition(Box::new(left), Box::new(right))
+        };
+
+        let location = expr.span().start;
+
         match expr {
             ast::Expr::BinaryOp { left, op, right } => {
-                self.expr(left, scope);
-                self.expr(right, scope);
-                if matches!(
-                    op,
+                let left = self.expr(left, scope);
+                let right = self.expr(right, scope);
+                match op {
                     ast::BinaryOperator::Eq
-                        | ast::BinaryOperator::NotEq
-                        | ast::BinaryOperator::Lt
-                        | ast::BinaryOperator::LtEq
-                        | ast::BinaryOperator::Gt
-                        | ast::BinaryOperator::GtEq
-                        | ast::BinaryOperator::Is
-                        | ast::BinaryOperator::IsNot
-                        // TODO: `MATCH` is SQLite's full-text search operator.
-                        | ast::BinaryOperator::Match
-                        | ast::BinaryOperator::NotMatch
-                ) {
-                    self.compare(left, right, scope);
-                }
-                if let operation @ Term::Arithmetic { .. } =
-                    self.term(expr, scope)
-                {
-                    // A bind takes the type of the number on the other side.
-                    let (left_term, right_term) =
-                        (self.term(left, scope), self.term(right, scope));
-                    self.bind(left, &right_term);
-                    self.bind(right, &left_term);
-                    self.operations.push(operation);
+                    | ast::BinaryOperator::NotEq
+                    | ast::BinaryOperator::Lt
+                    | ast::BinaryOperator::LtEq
+                    | ast::BinaryOperator::Gt
+                    | ast::BinaryOperator::GtEq
+                    // TODO: `MATCH` is SQLite's full-text search operator.
+                    | ast::BinaryOperator::Match
+                    | ast::BinaryOperator::NotMatch => {
+                        self.compare(&left, &right, location);
+                        condition(left, right)
+                    },
+                    // These are never NULL, even when what they test is.
+                    ast::BinaryOperator::Is | ast::BinaryOperator::IsNot => {
+                        self.compare(&left, &right, location);
+                        Term::Primitive(Primitive::Boolean)
+                    },
+                    ast::BinaryOperator::And | ast::BinaryOperator::Or => {
+                        condition(left, right)
+                    },
+                    ast::BinaryOperator::Plus
+                    | ast::BinaryOperator::Minus
+                    | ast::BinaryOperator::Multiply
+                    | ast::BinaryOperator::Divide
+                    | ast::BinaryOperator::Modulo => {
+                        // A bind takes the type of the number on the other
+                        // side.
+                        self.bind(&left, &right);
+                        self.bind(&right, &left);
+                        let operation = Term::Arithmetic {
+                            left: Box::new(left),
+                            right: Box::new(right),
+                            divides: matches!(
+                                op,
+                                ast::BinaryOperator::Divide
+                                    | ast::BinaryOperator::Modulo
+                            ),
+                            span: expr.span(),
+                        };
+                        self.operations.push(operation.clone());
+                        operation
+                    },
+                    ast::BinaryOperator::StringConcat => {
+                        Term::Concatenation(Box::new(left), Box::new(right))
+                    },
+                    // `->` returns the JSON text at a path, or NULL if there's
+                    // nothing there. `->>` returns an SQL value of whatever
+                    // type the JSON holds.
+                    //
+                    // TODO: These are SQLite's JSON operators.
+                    ast::BinaryOperator::Arrow => {
+                        Term::Optional(Box::new(Term::Primitive(
+                            Primitive::Text,
+                        )))
+                    },
+                    _ => Term::Unknown,
                 }
             },
             ast::Expr::IsDistinctFrom(left, right)
             | ast::Expr::IsNotDistinctFrom(left, right) => {
-                self.expr(left, scope);
-                self.expr(right, scope);
-                self.compare(left, right, scope);
+                let left = self.expr(left, scope);
+                let right = self.expr(right, scope);
+                self.compare(&left, &right, location);
+                Term::Primitive(Primitive::Boolean)
             },
             ast::Expr::Like { expr, pattern, .. }
             | ast::Expr::ILike { expr, pattern, .. } => {
-                self.expr(expr, scope);
-                self.expr(pattern, scope);
-                self.compare(expr, pattern, scope);
+                let term = self.expr(expr, scope);
+                let pattern = self.expr(pattern, scope);
+                self.compare(&term, &pattern, location);
+                condition(term, pattern)
             },
             ast::Expr::Between { expr, low, high, .. } => {
-                self.expr(expr, scope);
-                self.expr(low, scope);
-                self.expr(high, scope);
-                self.compare(expr, low, scope);
-                self.compare(expr, high, scope);
+                let term = self.expr(expr, scope);
+                let low = self.expr(low, scope);
+                let high = self.expr(high, scope);
+                self.compare(&term, &low, location);
+                self.compare(&term, &high, location);
+                condition(term, condition(low, high))
             },
             ast::Expr::In { expr, target, .. } => {
-                self.expr(expr, scope);
+                let term = self.expr(expr, scope);
                 match target {
                     ast::InTarget::List(list) => {
+                        let mut all = term.clone();
                         for item in list {
-                            self.expr(item, scope);
-                            self.compare(expr, item, scope);
+                            let item = self.expr(item, scope);
+                            self.compare(&term, &item, location);
+                            all = condition(all, item);
                         }
+                        all
                     },
                     ast::InTarget::Subquery(query) => {
                         let outputs = self.query(query, Some(scope));
-                        if let Some([output]) = outputs.as_deref() {
-                            self.subqueries
-                                .insert(query.span(), output.term.clone());
-                            self.bind(expr, &output.term);
-                            self.comparisons.push(Comparison {
-                                left: self.term(expr, scope),
-                                right: output.term.clone(),
-                                location: expr.span().start,
-                            });
-                        }
+                        let Some([output]) = outputs.as_deref() else {
+                            return Term::Unknown;
+                        };
+                        self.compare(&term, &output.term, location);
+                        condition(term, output.term.clone())
                     },
-                    _ => {},
+                    _ => Term::Unknown,
                 }
             },
             ast::Expr::Case { operand, conditions, else_result, .. } => {
-                for expr in operand.iter().chain(else_result) {
-                    self.expr(expr, scope);
-                }
+                let operand = operand.as_ref().map(|operand| {
+                    (self.expr(operand, scope), operand.span().start)
+                });
+                let mut branches = Vec::new();
                 for ast::CaseWhen { condition, result } in conditions {
-                    self.expr(condition, scope);
-                    self.expr(result, scope);
-                    if let Some(operand) = operand {
-                        self.compare(operand, condition, scope);
+                    let condition = self.expr(condition, scope);
+                    if let Some((operand, location)) = &operand {
+                        self.compare(operand, &condition, *location);
                     }
+                    branches.push(self.expr(result, scope));
+                }
+                Term::Case {
+                    branches,
+                    otherwise: else_result
+                        .as_ref()
+                        .map(|expr| Box::new(self.expr(expr, scope))),
+                    location,
                 }
             },
             ast::Expr::Function(function) => {
-                if let ast::FunctionArguments::List(list) = &function.args {
-                    for arg in &list.args {
-                        if let ast::FunctionArg::Unnamed(
-                            ast::FunctionArgExpr::Expr(expr),
-                        ) = arg
-                        {
-                            self.expr(expr, scope);
-                        }
-                    }
-                }
+                let args = match &function.args {
+                    ast::FunctionArguments::List(list) => Some(
+                        list.args
+                            .iter()
+                            .filter_map(|arg| match arg {
+                                ast::FunctionArg::Unnamed(
+                                    ast::FunctionArgExpr::Expr(expr),
+                                ) => Some(self.expr(expr, scope)),
+                                // A `*` argument is dropped because dialects
+                                // declare `count(*)` as a `count` with no
+                                // arguments.
+                                ast::FunctionArg::Unnamed(
+                                    ast::FunctionArgExpr::Wildcard,
+                                ) => None,
+                                _ => Some(Term::Unknown),
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                };
                 if let Some(filter) = &function.filter {
                     self.expr(filter, scope);
+                }
+                let (Some(name), Some(args)) =
+                    (last_ident(&function.name), args)
+                else {
+                    return Term::Unknown;
+                };
+                // These functions have no declared type because, like `->>`,
+                // they return a SQL value of whatever type the JSON holds.
+                //
+                // TODO: These are SQLite's JSON functions.
+                if matches!(
+                    name.to_lowercase().as_str(),
+                    "json_extract" | "jsonb_extract"
+                ) {
+                    return Term::Unknown;
+                }
+                Term::Function {
+                    name,
+                    args,
+                    location: function.name.span().start,
                 }
             },
             ast::Expr::Tuple(exprs) => {
                 for expr in exprs {
                     self.expr(expr, scope);
                 }
+                Term::Unknown
             },
+            // The parser has its own nodes for `substr` and `trim`, but SQLite
+            // calls them like any other function.
+            //
+            // TODO: Both spellings of `substr` map to SQLite's name. The
+            // dialect should name the function.
             ast::Expr::Substring {
                 expr: string,
                 substring_from,
@@ -583,15 +658,18 @@ impl Inference {
                         "SQLite writes this as `substr(x, start, length)`",
                     ));
                 }
-                for expr in [
-                    Some(string),
-                    substring_from.as_ref(),
-                    substring_for.as_ref(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    self.expr(expr, scope);
+                Term::Function {
+                    name: "substr".to_owned(),
+                    args: [
+                        Some(string),
+                        substring_from.as_ref(),
+                        substring_for.as_ref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|arg| self.expr(arg, scope))
+                    .collect(),
+                    location,
                 }
             },
             ast::Expr::Trim {
@@ -611,34 +689,80 @@ impl Inference {
                         "SQLite writes this as `trim(x, characters)`",
                     ));
                 }
-                for expr in core::iter::once(&**string)
-                    .chain(trim_what.as_deref())
-                    .chain(trim_characters.iter().flatten())
-                {
-                    self.expr(expr, scope);
+                Term::Function {
+                    name: "trim".to_owned(),
+                    args: core::iter::once(&**string)
+                        .chain(trim_what.as_deref())
+                        .chain(trim_characters.iter().flatten())
+                        .map(|arg| self.expr(arg, scope))
+                        .collect(),
+                    location,
                 }
             },
-            ast::Expr::Nested(expr)
-            | ast::Expr::UnaryOp { expr, .. }
-            | ast::Expr::Cast { expr, .. }
-            | ast::Expr::Collate { expr, .. }
-            | ast::Expr::IsNull { expr, .. }
+            ast::Expr::Nested(expr) | ast::Expr::Collate { expr, .. } => {
+                self.expr(expr, scope)
+            },
+            ast::Expr::UnaryOp { op, expr: operand } => {
+                let term = self.expr(operand, scope);
+                match op {
+                    // `-x` has the type of `0 - x`.
+                    ast::UnaryOperator::Minus => Term::Arithmetic {
+                        left: Box::new(Term::Primitive(Primitive::Integer)),
+                        right: Box::new(term),
+                        divides: false,
+                        span: expr.span(),
+                    },
+                    // `NOT x` is NULL exactly when `x` is, like a condition on
+                    // `x` and itself.
+                    ast::UnaryOperator::Not => condition(term.clone(), term),
+                    ast::UnaryOperator::Plus => term,
+                    _ => Term::Unknown,
+                }
+            },
+            ast::Expr::Cast { expr, data_type, .. } => {
+                let term = self.expr(expr, scope);
+                match cast_type(data_type) {
+                    Some(to) => Term::Cast { term: Box::new(term), to },
+                    None => Term::Unknown,
+                }
+            },
+            ast::Expr::IsNull { expr, .. }
             | ast::Expr::IsNotNull { expr, .. }
             | ast::Expr::IsTrue(expr)
             | ast::Expr::IsNotTrue(expr)
             | ast::Expr::IsFalse(expr)
-            | ast::Expr::IsNotFalse(expr) => self.expr(expr, scope),
+            | ast::Expr::IsNotFalse(expr) => {
+                self.expr(expr, scope);
+                Term::Primitive(Primitive::Boolean)
+            },
             ast::Expr::Exists { subquery, .. } => {
                 self.query(subquery, Some(scope));
+                Term::Primitive(Primitive::Boolean)
             },
+            // A scalar subquery is NULL when it returns no row.
             ast::Expr::Subquery(subquery) => {
-                let outputs = self.query(subquery, Some(scope));
-                if let Some([output]) = outputs.as_deref() {
-                    self.subqueries
-                        .insert(subquery.span(), output.term.clone());
+                match self.query(subquery, Some(scope)).as_deref() {
+                    Some([output]) => {
+                        Term::Optional(Box::new(output.term.clone()))
+                    },
+                    _ => Term::Unknown,
                 }
             },
-            _ => {},
+            ast::Expr::Value(value) => match &value.value {
+                ast::Value::Number(number, _)
+                    if number.contains(['.', 'e', 'E']) =>
+                {
+                    Term::Primitive(Primitive::Real)
+                },
+                ast::Value::Number(..) => Term::Primitive(Primitive::Integer),
+                ast::Value::SingleQuotedString(_) => {
+                    Term::Primitive(Primitive::Text)
+                },
+                ast::Value::Boolean(_) => Term::Primitive(Primitive::Boolean),
+                ast::Value::Null => Term::Null,
+                _ => Term::Unknown,
+            },
+            _ => Term::Unknown,
         }
     }
 
@@ -692,7 +816,9 @@ impl Inference {
                             Some((target, location)) => {
                                 self.assign(target, location, value, &scope);
                             },
-                            None => self.expr(value, &scope),
+                            None => {
+                                self.expr(value, &scope);
+                            },
                         }
                     }
                 }
@@ -711,11 +837,7 @@ impl Inference {
                     else {
                         continue;
                     };
-                    if let Term::Bind(bind) = output.term {
-                        self.binds
-                            .entry(bind)
-                            .or_insert_with(|| target.clone());
-                    }
+                    self.bind(&output.term, &target);
                     self.comparisons.push(Comparison {
                         left: target,
                         right: output.term,
@@ -762,14 +884,13 @@ impl Inference {
         }
 
         let returning = insert.returning.as_deref().unwrap_or(&[]);
-        self.projection(returning, &scope);
-        Some(self.outputs_of(returning, &scope))
+        Some(self.projection(returning, &scope))
     }
 
-    /// Returns the output column of each item of a `SELECT` or `RETURNING`
-    /// list.
-    fn outputs_of(
-        &self,
+    /// Walks the items of a `SELECT` or `RETURNING` list and returns the
+    /// output column of each.
+    fn projection(
+        &mut self,
         items: &[ast::SelectItem],
         scope: &Scope<'_>,
     ) -> Vec<Output> {
@@ -787,13 +908,13 @@ impl Inference {
                             },
                             _ => None,
                         };
-                        (name.cloned(), self.term(expr, scope))
+                        (name.cloned(), self.expr(expr, scope))
                     },
                     ast::SelectItem::ExprWithAlias { expr, alias } => {
-                        (Some(alias.value.clone()), self.term(expr, scope))
+                        (Some(alias.value.clone()), self.expr(expr, scope))
                     },
                     ast::SelectItem::ExprWithAliases { expr, .. } => {
-                        (None, self.term(expr, scope))
+                        (None, self.expr(expr, scope))
                     },
                     ast::SelectItem::Wildcard(_)
                     | ast::SelectItem::QualifiedWildcard(..) => {
@@ -803,18 +924,6 @@ impl Inference {
                 Output { name, term, span: item.span() }
             })
             .collect()
-    }
-
-    /// Walks the items of a `SELECT` or `RETURNING` list.
-    fn projection(&mut self, items: &[ast::SelectItem], scope: &Scope<'_>) {
-        for item in items {
-            if let ast::SelectItem::UnnamedExpr(expr)
-            | ast::SelectItem::ExprWithAlias { expr, .. }
-            | ast::SelectItem::ExprWithAliases { expr, .. } = item
-            {
-                self.expr(expr, scope);
-            }
-        }
     }
 
     /// Walks a query and returns its output columns, if the macro knows them.
@@ -875,24 +984,45 @@ impl Inference {
             }
         }
 
-        let integer = Term::Primitive(Primitive::Integer);
-        match &query.limit_clause {
+        let limits = match &query.limit_clause {
             Some(ast::LimitClause::LimitOffset { limit, offset, .. }) => {
-                for expr in limit.iter().chain(offset.iter().map(|o| &o.value))
-                {
-                    self.bind(expr, &integer);
-                }
+                [limit.as_ref(), offset.as_ref().map(|offset| &offset.value)]
             },
             Some(ast::LimitClause::OffsetCommaLimit { offset, limit }) => {
-                self.bind(offset, &integer);
-                self.bind(limit, &integer);
+                [Some(limit), Some(offset)]
             },
-            None => {},
+            None => [None, None],
+        };
+
+        for expr in limits.into_iter().flatten() {
+            // The scope has no tables because a `LIMIT` can't read any.
+            let limit = self.expr(expr, &Scope::new(None));
+            self.bind(&limit, &Term::Primitive(Primitive::Integer));
         }
 
         self.ctes.truncate(num_ctes);
 
         (scope, outputs)
+    }
+
+    /// Records the column that a reference refers to and returns its term.
+    fn reference(&mut self, reference: Reference) -> Term {
+        match reference {
+            Reference::Column(column) => {
+                self.columns.push(column.clone());
+                Term::Column(column)
+            },
+            // The subquery or the CTE already checked its columns.
+            Reference::Derived(term) => term,
+            Reference::Nullable(reference) => {
+                Term::Optional(Box::new(self.reference(*reference)))
+            },
+            Reference::Untyped => Term::Unknown,
+            Reference::Error(location, message) => {
+                self.errors.push((location, message));
+                Term::Unknown
+            },
+        }
     }
 
     /// Walks a `SELECT` and returns the scope that its `ORDER BY` reads from
@@ -910,13 +1040,19 @@ impl Inference {
 
         self.join_constraints(&select.from, &scope.tables, outer);
 
-        self.projection(&select.projection, &scope);
-
         if let Some(selection) = &select.selection {
             self.expr(selection, &scope);
         }
 
-        let outputs = self.outputs_of(&select.projection, &scope);
+        // Without a `GROUP BY`, a query with an aggregate returns a row even
+        // when it reads none. The columns outside of the aggregates are NULL in
+        // that row, like the columns of a table that an outer join finds no row
+        // in.
+        if aggregates_all_rows(select) {
+            make_nullable(&mut scope.tables);
+        }
+
+        let outputs = self.projection(&select.projection, &scope);
 
         // The aliases of the `SELECT` list come into scope only after the
         // `WHERE` because a column of a table takes precedence there.
@@ -958,11 +1094,27 @@ impl Inference {
                 (Some(scope), Some(outputs))
             },
             ast::SetExpr::Query(query) => (None, self.query(query, outer)),
-            // The left side gives the outputs because both sides of a union
-            // have the same columns.
-            ast::SetExpr::SetOperation { left, right, .. } => {
-                let (_, outputs) = self.set_expr(left, outer);
-                self.set_expr(right, outer);
+            ast::SetExpr::SetOperation { op, left, right, .. } => {
+                let (_, mut outputs) = self.set_expr(left, outer);
+                let (_, right_outputs) = self.set_expr(right, outer);
+                // Only a `UNION` returns rows of the right side. The left side
+                // names the columns of every set operation.
+                if let ast::SetOperator::Union = op {
+                    for (output, right) in outputs
+                        .iter_mut()
+                        .flatten()
+                        .zip(right_outputs.into_iter().flatten())
+                        .filter(|(output, _)| {
+                            !matches!(output.term, Term::Wildcard)
+                        })
+                    {
+                        output.term = Term::Union {
+                            left: Box::new(output.term.clone()),
+                            right: Box::new(right.term),
+                            location: output.span.start,
+                        };
+                    }
+                }
                 (None, outputs)
             },
             // We walk a write here because the parser puts a write that follows
@@ -1128,237 +1280,7 @@ impl Inference {
                 ast::JoinOperator::FullOuter(_) => 0..tables.len(),
                 _ => continue,
             };
-            for (_, source) in &mut tables[nullable] {
-                let inner = core::mem::replace(source, Source::Untyped);
-                *source = Source::Nullable(Box::new(inner));
-            }
-        }
-    }
-
-    /// Returns the term of an expression.
-    #[expect(clippy::too_many_lines)]
-    fn term(&self, expr: &ast::Expr, scope: &Scope<'_>) -> Term {
-        if let Some(index) = placeholder(expr) {
-            return Term::Bind(index);
-        }
-
-        if let Some(reference) = resolve(expr, scope) {
-            return reference_term(reference);
-        }
-
-        let term = |expr: &ast::Expr| self.term(expr, scope);
-
-        let condition = |left: &ast::Expr, right: &ast::Expr| {
-            Term::Condition(Box::new(term(left)), Box::new(term(right)))
-        };
-
-        let subquery = |query: &ast::Query| {
-            self.subqueries.get(&query.span()).cloned().unwrap_or(Term::Unknown)
-        };
-
-        match expr {
-            ast::Expr::Nested(expr) => term(expr),
-            // These are never NULL, even when what they test is.
-            ast::Expr::Exists { .. }
-            | ast::Expr::IsNull { .. }
-            | ast::Expr::IsNotNull { .. }
-            | ast::Expr::IsDistinctFrom(..)
-            | ast::Expr::IsNotDistinctFrom(..)
-            | ast::Expr::BinaryOp {
-                op: ast::BinaryOperator::Is | ast::BinaryOperator::IsNot,
-                ..
-            } => Term::Primitive(Primitive::Boolean),
-            ast::Expr::BinaryOp {
-                left,
-                op:
-                    ast::BinaryOperator::Eq
-                    | ast::BinaryOperator::NotEq
-                    | ast::BinaryOperator::Lt
-                    | ast::BinaryOperator::LtEq
-                    | ast::BinaryOperator::Gt
-                    | ast::BinaryOperator::GtEq
-                    | ast::BinaryOperator::Match
-                    | ast::BinaryOperator::NotMatch
-                    | ast::BinaryOperator::And
-                    | ast::BinaryOperator::Or,
-                right,
-            } => condition(left, right),
-            ast::Expr::Like { expr, pattern, .. } => condition(expr, pattern),
-            ast::Expr::Between { expr, low, high, .. } => Term::Condition(
-                Box::new(term(expr)),
-                Box::new(condition(low, high)),
-            ),
-            ast::Expr::In { expr, target, .. } => match target {
-                ast::InTarget::List(list) => {
-                    list.iter().fold(term(expr), |all, item| {
-                        Term::Condition(Box::new(all), Box::new(term(item)))
-                    })
-                },
-                ast::InTarget::Subquery(query) => Term::Condition(
-                    Box::new(term(expr)),
-                    Box::new(subquery(query)),
-                ),
-                _ => Term::Unknown,
-            },
-            // A scalar subquery is NULL when it returns no row.
-            ast::Expr::Subquery(query) => {
-                Term::Optional(Box::new(subquery(query)))
-            },
-            ast::Expr::Case { conditions, else_result, .. } => Term::Case {
-                branches: conditions
-                    .iter()
-                    .map(|branch| term(&branch.result))
-                    .collect(),
-                otherwise: else_result
-                    .as_ref()
-                    .map(|expr| Box::new(term(expr))),
-                location: expr.span().start,
-            },
-            // `->` returns the JSON text at a path, or NULL if there's nothing
-            // there. `->>` returns an SQL value of whatever type the JSON
-            // holds.
-            //
-            // TODO: These are SQLite's JSON operators.
-            ast::Expr::BinaryOp { op: ast::BinaryOperator::Arrow, .. } => {
-                Term::Optional(Box::new(Term::Primitive(Primitive::Text)))
-            },
-            ast::Expr::BinaryOp {
-                left,
-                op:
-                    op @ (ast::BinaryOperator::Plus
-                    | ast::BinaryOperator::Minus
-                    | ast::BinaryOperator::Multiply
-                    | ast::BinaryOperator::Divide
-                    | ast::BinaryOperator::Modulo),
-                right,
-            } => Term::Arithmetic {
-                left: Box::new(term(left)),
-                right: Box::new(term(right)),
-                divides: matches!(
-                    op,
-                    ast::BinaryOperator::Divide | ast::BinaryOperator::Modulo
-                ),
-                span: expr.span(),
-            },
-            ast::Expr::BinaryOp {
-                left,
-                op: ast::BinaryOperator::StringConcat,
-                right,
-            } => {
-                Term::Concatenation(Box::new(term(left)), Box::new(term(right)))
-            },
-            // `-x` has the type of `0 - x`.
-            ast::Expr::UnaryOp {
-                op: ast::UnaryOperator::Minus,
-                expr: operand,
-            } => Term::Arithmetic {
-                left: Box::new(Term::Primitive(Primitive::Integer)),
-                right: Box::new(term(operand)),
-                divides: false,
-                span: expr.span(),
-            },
-            ast::Expr::UnaryOp { op: ast::UnaryOperator::Plus, expr } => {
-                term(expr)
-            },
-            // `NOT x` is NULL exactly when `x` is, like a condition on `x` and
-            // itself.
-            ast::Expr::UnaryOp { op: ast::UnaryOperator::Not, expr } => {
-                condition(expr, expr)
-            },
-            ast::Expr::Cast { expr, data_type, .. } => {
-                match cast_type(data_type) {
-                    Some(to) => Term::Cast { term: Box::new(term(expr)), to },
-                    None => Term::Unknown,
-                }
-            },
-            // The parser has its own nodes for `substr` and `trim`, but SQLite
-            // calls them like any other function.
-            //
-            // TODO: Both spellings of `substr` map to SQLite's name. The
-            // dialect should name the function.
-            ast::Expr::Substring {
-                expr: string,
-                substring_from,
-                substring_for,
-                ..
-            } => Term::Function {
-                name: "substr".to_owned(),
-                args: [
-                    Some(string),
-                    substring_from.as_ref(),
-                    substring_for.as_ref(),
-                ]
-                .into_iter()
-                .flatten()
-                .map(|arg| term(arg))
-                .collect(),
-                location: expr.span().start,
-            },
-            ast::Expr::Trim {
-                expr: string,
-                trim_where: None,
-                trim_what: None,
-                trim_characters,
-                ..
-            } => Term::Function {
-                name: "trim".to_owned(),
-                args: core::iter::once(&**string)
-                    .chain(trim_characters.iter().flatten())
-                    .map(&term)
-                    .collect(),
-                location: expr.span().start,
-            },
-            ast::Expr::Function(function) => {
-                let (Some(name), ast::FunctionArguments::List(list)) =
-                    (last_ident(&function.name), &function.args)
-                else {
-                    return Term::Unknown;
-                };
-                // These functions have no declared type because, like `->>`,
-                // they return a SQL value of whatever type the JSON holds.
-                //
-                // TODO: These are SQLite's JSON functions.
-                if matches!(
-                    name.to_lowercase().as_str(),
-                    "json_extract" | "jsonb_extract"
-                ) {
-                    return Term::Unknown;
-                }
-                let args = list
-                    .args
-                    .iter()
-                    .filter_map(|arg| match arg {
-                        ast::FunctionArg::Unnamed(
-                            ast::FunctionArgExpr::Expr(expr),
-                        ) => Some(term(expr)),
-                        // A `*` argument is dropped because dialects declare
-                        // `count(*)` as a `count` with no arguments.
-                        ast::FunctionArg::Unnamed(
-                            ast::FunctionArgExpr::Wildcard,
-                        ) => None,
-                        _ => Some(Term::Unknown),
-                    })
-                    .collect();
-                Term::Function {
-                    name,
-                    args,
-                    location: function.name.span().start,
-                }
-            },
-            ast::Expr::Value(value) => match &value.value {
-                ast::Value::Number(number, _)
-                    if number.contains(['.', 'e', 'E']) =>
-                {
-                    Term::Primitive(Primitive::Real)
-                },
-                ast::Value::Number(..) => Term::Primitive(Primitive::Integer),
-                ast::Value::SingleQuotedString(_) => {
-                    Term::Primitive(Primitive::Text)
-                },
-                ast::Value::Boolean(_) => Term::Primitive(Primitive::Boolean),
-                _ => Term::Unknown,
-            },
-            _ => Term::Unknown,
+            make_nullable(&mut tables[nullable]);
         }
     }
 
@@ -1395,8 +1317,7 @@ impl Inference {
         }
 
         let returning = update.returning.as_deref().unwrap_or(&[]);
-        self.projection(returning, &scope);
-        self.outputs_of(returning, &scope)
+        self.projection(returning, &scope)
     }
 }
 
@@ -1404,6 +1325,52 @@ impl<'a> Scope<'a> {
     fn new(outer: Option<&'a Self>) -> Self {
         Self { tables: Vec::new(), aliases: Vec::new(), excluded: None, outer }
     }
+}
+
+/// Returns whether a `SELECT` aggregates all of its rows into a single one.
+fn aggregates_all_rows(select: &ast::Select) -> bool {
+    /// A [`Visitor`](ast::Visitor) that stops at the first aggregate outside of
+    /// a subquery.
+    struct FindAggregate {
+        /// The number of subqueries around the current node.
+        depth: usize,
+    }
+
+    impl ast::Visitor for FindAggregate {
+        type Break = ();
+
+        fn post_visit_query(&mut self, _: &ast::Query) -> ControlFlow<()> {
+            self.depth -= 1;
+            ControlFlow::Continue(())
+        }
+
+        fn pre_visit_expr(&mut self, expr: &ast::Expr) -> ControlFlow<()> {
+            match expr {
+                ast::Expr::Function(function)
+                    if self.depth == 0 && is_aggregate(function) =>
+                {
+                    ControlFlow::Break(())
+                },
+                _ => ControlFlow::Continue(()),
+            }
+        }
+
+        fn pre_visit_query(&mut self, _: &ast::Query) -> ControlFlow<()> {
+            self.depth += 1;
+            ControlFlow::Continue(())
+        }
+    }
+
+    let has_groups = match &select.group_by {
+        ast::GroupByExpr::Expressions(exprs, _) => !exprs.is_empty(),
+        ast::GroupByExpr::All(_) => true,
+    };
+
+    let mut visitor = FindAggregate { depth: 0 };
+
+    !has_groups
+        && (select.projection.visit(&mut visitor).is_break()
+            || select.having.visit(&mut visitor).is_break())
 }
 
 fn constraint(operator: &ast::JoinOperator) -> Option<&ast::JoinConstraint> {
@@ -1462,10 +1429,43 @@ fn column(table: &str, name: &ast::ObjectName) -> Option<Column> {
     }
 }
 
+/// Returns whether a call computes its result from all the rows of a group.
+//
+// TODO: These are SQLite's aggregates. The dialect should list them.
+fn is_aggregate(function: &ast::Function) -> bool {
+    // An aggregate with an `OVER` is a window function. It returns a value for
+    // every row.
+    if function.over.is_some() {
+        return false;
+    }
+
+    let Some(name) = last_ident(&function.name) else { return false };
+
+    match name.to_lowercase().as_str() {
+        "avg" | "count" | "group_concat" | "json_group_array"
+        | "json_group_object" | "jsonb_group_array" | "jsonb_group_object"
+        | "string_agg" | "sum" | "total" => true,
+        // With several arguments, these return the largest or the smallest one.
+        "max" | "min" => matches!(
+            &function.args,
+            ast::FunctionArguments::List(list) if list.args.len() == 1
+        ),
+        _ => false,
+    }
+}
+
 fn last_ident(name: &ast::ObjectName) -> Option<String> {
     match name.0.last()? {
         ast::ObjectNamePart::Identifier(ident) => Some(ident.value.clone()),
         ast::ObjectNamePart::Function(_) => None,
+    }
+}
+
+/// Makes the columns of the given tables nullable.
+fn make_nullable(tables: &mut [(String, Source)]) {
+    for (_, source) in tables {
+        let inner = core::mem::replace(source, Source::Untyped);
+        *source = Source::Nullable(Box::new(inner));
     }
 }
 
@@ -1541,18 +1541,6 @@ fn reads_only(statement: &ast::Statement) -> bool {
     // RETURNING …)` and `IN (DELETE … RETURNING …)`, and a place we missed
     // would let a write pass as a read.
     query.visit(&mut FindWrite).is_continue()
-}
-
-/// Returns the term of the column that a reference refers to.
-fn reference_term(reference: Reference) -> Term {
-    match reference {
-        Reference::Column(column) => Term::Column(column),
-        Reference::Derived(term) => term,
-        Reference::Nullable(reference) => {
-            Term::Optional(Box::new(reference_term(*reference)))
-        },
-        Reference::Untyped | Reference::Error(..) => Term::Unknown,
-    }
 }
 
 /// Returns what `expr` refers to among the tables of `scope` and its outer

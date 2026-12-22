@@ -1,0 +1,25 @@
+error[E0277]: `i64` and `&str` have different SQL types
+  --> tests/ui/sql/union_mismatch.rs:15:17
+   |
+15 |     sql!(SELECT id FROM users UNION SELECT name FROM users).all()
+   |                 ^^ both values need to have the same SQL type
+   |
+   = help: the trait `sub60_sql::typing::SameAs<&str>` is not implemented for `i64`
+note: required by a bound in `sub60_sql::typing::either_of`
+  --> $WORKSPACE/sub60-sql/src/typing.rs
+   |
+   | pub fn either_of<'a, L, R>(
+...
+   |         SameAs<<R::Sql<'a> as ColumnSql>::NonNull>,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `either_of`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Option<i64> as ColumnSql>::Owned == i64`
+  --> tests/ui/sql/union_mismatch.rs:19:5
+   |
+19 |     sql!(SELECT id FROM users UNION SELECT referrer FROM users).all()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `i64`, found `Option<i64>`
+   |
+   = note: expected type `i64`
+              found enum `Option<i64>`
+   = note: this error originates in the macro `sql` (in Nightly builds, run with -Z macro-backtrace for more info)

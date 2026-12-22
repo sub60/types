@@ -1222,7 +1222,45 @@ fn a_cte_exposes_the_sql_columns_before_mapping() {
 }
 
 #[test]
-fn a_left_join_only_makes_its_right_columns_nullable_once() {
+fn a_nullable_projection_reads_none_for_a_missing_row() {
+    use sub60_sql::{MapRow, Projection};
+
+    fn user() -> impl Projection<users, Output = (String, Option<i64>)> {
+        (users::referrer, users::name).map(|(referrer, name)| (name, referrer))
+    }
+
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(
+        sql!(
+            INSERT INTO users (id, name, referrer)
+            VALUES (1, "Ada", NULL), (2, "Amy", 1), (3, "Ann", 2)
+        )
+        .execute(),
+    )
+    .unwrap();
+
+    let query = sql!(
+        SELECT {(r, u) => (user().nullable(), user())}, u.id FROM users AS u
+        LEFT JOIN users AS r ON r.id = u.referrer
+        ORDER BY u.id
+    )
+    .all();
+
+    let ada = ("Ada".to_owned(), None);
+    let amy = ("Amy".to_owned(), Some(1));
+    let ann = ("Ann".to_owned(), Some(2));
+    assert_eq!(
+        db.run_sync(query).unwrap(),
+        [
+            ((None, ada.clone()), 1),
+            ((Some(ada), amy.clone()), 2),
+            ((Some(amy), ann), 3),
+        ]
+    );
+}
+
+#[test]
+fn a_cte_reads_the_columns_of_a_nullable_projection_as_nullable() {
     use sub60_sql::MapRow;
 
     let db = InMemorySqlite::new::<Users>(SCHEMA);
@@ -1235,24 +1273,94 @@ fn a_left_join_only_makes_its_right_columns_nullable_once() {
     )
     .unwrap();
 
-    let fields =
-        (users::name, (users::name.nullable(), users::referrer.nullable()))
-            .map(|(name, (other, id))| (name, other, id));
-
-    let query = sql!(
-        SELECT {(u, r) => fields} FROM users AS u
+    let referrer = (users::name, users::referrer).nullable();
+    let rows = sql!(
+        SELECT u.id, {r => referrer} FROM users AS u
         LEFT JOIN users AS r ON r.id = u.referrer
-        ORDER BY u.id
     )
     .all();
 
-    let rows: Vec<(String, Option<String>, Option<i64>)> =
-        db.run_sync(query).unwrap();
-    assert_eq!(
-        rows,
-        [
-            ("Ada".to_owned(), None, None),
-            ("Amy".to_owned(), Some("Ada".to_owned()), None),
-        ]
-    );
+    let query = sql!(
+        WITH referred (id, name, referrer) AS ({rows})
+        SELECT name, referrer FROM referred ORDER BY id
+    )
+    .all();
+
+    let rows: Vec<(Option<String>, Option<i64>)> = db.run_sync(query).unwrap();
+    assert_eq!(rows, [(None, None), (Some("Ada".to_owned()), None)]);
+}
+
+#[test]
+fn a_union_column_can_be_null_if_either_side_can() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(sql!(INSERT INTO users (id, name) VALUES (1, "Ada")).execute())
+        .unwrap();
+
+    let right_column =
+        sql!(SELECT id FROM users UNION SELECT referrer FROM users).all();
+    let right_null =
+        sql!(SELECT id FROM users UNION SELECT NULL FROM users).all();
+    let left_null =
+        sql!(SELECT NULL FROM users UNION SELECT id FROM users).all();
+    let neither =
+        sql!(SELECT id FROM users UNION ALL SELECT id FROM users).all();
+
+    assert_eq!(db.run_sync(right_column).unwrap(), [None, Some(1)]);
+    assert_eq!(db.run_sync(right_null).unwrap(), [None, Some(1)]);
+    assert_eq!(db.run_sync(left_null).unwrap(), [None, Some(1)]);
+    assert_eq!(db.run_sync(neither).unwrap(), [1, 1]);
+}
+
+#[test]
+fn a_union_of_binds_inserts_into_the_same_column() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let insert = sql!(
+        INSERT INTO users (name) SELECT {"Ada"} UNION ALL SELECT {"Amy"}
+    )
+    .execute();
+    db.run_sync(insert).unwrap();
+
+    let query = sql!(SELECT name FROM users ORDER BY id).all();
+    assert_eq!(db.run_sync(query).unwrap(), ["Ada", "Amy"]);
+}
+
+#[test]
+fn an_except_column_has_the_type_of_the_left_side() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+    db.run_sync(sql!(INSERT INTO users (id, name) VALUES (1, "Ada")).execute())
+        .unwrap();
+
+    let query =
+        sql!(SELECT id FROM users EXCEPT SELECT referrer FROM users).all();
+
+    let rows: Vec<i64> = db.run_sync(query).unwrap();
+    assert_eq!(rows, [1]);
+}
+
+#[test]
+fn a_column_next_to_an_aggregate_is_null_without_rows() {
+    let db = InMemorySqlite::new::<Users>(SCHEMA);
+
+    let query = sql!(SELECT name, count(*) FROM users).one();
+    let row: (Option<String>, i64) = db.run_sync(query).unwrap();
+    assert_eq!(row, (None, 0));
+
+    // A group always has a row to read the column from.
+    let query = sql!(SELECT name, count(*) FROM users GROUP BY name).all();
+    let rows: Vec<(String, i64)> = db.run_sync(query).unwrap();
+    assert_eq!(rows, []);
+
+    // A window function doesn't turn the query into an aggregate one.
+    let query = sql!(SELECT name, count(*) OVER () FROM users).all();
+    let rows: Vec<(String, i64)> = db.run_sync(query).unwrap();
+    assert_eq!(rows, []);
+
+    // Neither does an aggregate in a subquery, or `max` with two arguments.
+    let query = sql!(
+        SELECT name, max(id, 1), (SELECT count(*) FROM events) FROM users
+    )
+    .all();
+    let rows: Vec<(String, i64, Option<i64>)> = db.run_sync(query).unwrap();
+    assert_eq!(rows, []);
 }

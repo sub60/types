@@ -1,11 +1,18 @@
 use crate::from_row::{Row, RowDecoder};
-use crate::typing::{Exposes, Nil, Sources, Table};
+use crate::typing::{CanBeNull, Exposes, Nil, Nullability, Sources, Table};
 use crate::{DecodeRowError, FromRow, Projection};
 
 macro_rules! prepend {
-    ($tail:ty;) => { $tail };
-    ($tail:ty; $head:ident $(, $rest:ident)*) => {
-        <$head as FromRow>::Prepend<prepend!($tail; $($rest),*)>
+    ($Prepend:ident, $tail:ty;) => { $tail };
+    ($Prepend:ident, $tail:ty; $head:ident $(, $rest:ident)*) => {
+        <$head as FromRow>::$Prepend<prepend!($Prepend, $tail; $($rest),*)>
+    };
+}
+
+macro_rules! nullability {
+    () => { CanBeNull };
+    ($head:ident $(, $rest:ident)*) => {
+        <$head::Nullability as Nullability>::And<nullability!($($rest),*)>
     };
 }
 
@@ -18,7 +25,22 @@ macro_rules! tuples {
     (@impl $($i:tt: $T:ident $S:ident),+) => {
         impl<$($T: FromRow),+> FromRow for ($($T,)+) {
             type Columns = Self;
-            type Prepend<Tail> = prepend!(Tail; $($T),+);
+            type Nullability = nullability!($($T),+);
+            type Prepend<Tail> = prepend!(Prepend, Tail; $($T),+);
+            type PrependNullable<Tail> =
+                prepend!(PrependNullable, Tail; $($T),+);
+
+            #[expect(non_snake_case)]
+            fn from_nullable_row(
+                row: &mut Row<'_, '_>,
+            ) -> Result<Option<Self>, DecodeRowError> {
+                // We decode every element before returning `None` because the
+                // values that follow this row would otherwise be read from its
+                // columns.
+                let row = ($($T::from_nullable_row(row)?,)+);
+                let ($(Some($T),)+) = row else { return Ok(None) };
+                Ok(Some(($($T,)+)))
+            }
 
             fn from_row(row: &mut Row<'_, '_>) -> Result<Self, DecodeRowError> {
                 Ok(($($T::from_row(row)?,)+))

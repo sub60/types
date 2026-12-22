@@ -169,10 +169,9 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     }
 
     // Each arithmetic operation is bound once because an operation used twice
-    // would report its errors twice. The walk records an outer operation
-    // before the operations inside it. The bindings are made in reverse
-    // because an outer operation's type reuses the bindings of the inner ones.
-    for operation in inference.operations.iter().rev() {
+    // would report its errors twice. The inner operations come first in the
+    // list. An outer operation's type can then reuse their bindings.
+    for operation in &inference.operations {
         let Term::Arithmetic { span: key, .. } = operation else { continue };
         if let Some(ty) = sql.term_type(operation, &schema) {
             let binding = Ident::new(
@@ -1377,7 +1376,33 @@ impl Sql {
                 }
                 Some(function_type(&function, &list, span, schema))
             },
-            Term::Wildcard | Term::Unknown => None,
+            Term::Union { left, right, location } => {
+                if let Term::Null = **left {
+                    let right = self.term_type(right, schema)?;
+                    return Some(quote!(
+                        ::sub60_sql::typing::optional_of(#right)
+                    ));
+                }
+                let left = self.term_type(left, schema)?;
+                if let Term::Null = **right {
+                    return Some(quote!(
+                        ::sub60_sql::typing::optional_of(#left)
+                    ));
+                }
+                // A right side without a type leaves the column with the left
+                // side's. A recursive CTE would otherwise never have a type
+                // because its right side reads the CTE itself.
+                match self.term_type(right, schema) {
+                    Some(right) => Some(call_at(
+                        "either_of",
+                        &left,
+                        &right,
+                        self.span_at(*location),
+                    )),
+                    None => Some(left),
+                }
+            },
+            Term::Null | Term::Wildcard | Term::Unknown => None,
         }
     }
 }

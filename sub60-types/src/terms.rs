@@ -11,6 +11,7 @@ use crate::Money;
     serde::Deserialize,
     schemars::JsonSchema,
 )]
+#[schemars(rename = "TermsWith{C}")]
 pub struct Terms<C> {
     pub caches: CachesTerms,
     pub charges: C,

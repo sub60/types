@@ -2,7 +2,7 @@ error[E0277]: `&str` and `i64` have different SQL types
   --> tests/ui/sql/case_mismatch.rs:15:17
    |
 15 |     sql!(SELECT CASE WHEN id = 1 THEN name ELSE id END FROM users).all()
-   |                 ^^^^ the branches return values of different types
+   |                 ^^^^ both values need to have the same SQL type
    |
    = help: the trait `sub60_sql::typing::SameAs<i64>` is not implemented for `&str`
 note: required by a bound in `sub60_sql::typing::either_of`

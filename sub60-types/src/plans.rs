@@ -11,6 +11,7 @@ use crate::Terms;
     serde::Deserialize,
     schemars::JsonSchema,
 )]
+#[schemars(rename = "PlanWith{C}")]
 pub struct Plan<C> {
     pub name: PlanName,
     pub terms: Terms<C>,
