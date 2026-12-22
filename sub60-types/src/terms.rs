@@ -11,10 +11,41 @@ use crate::Money;
     serde::Deserialize,
     schemars::JsonSchema,
 )]
-pub struct Terms {
+pub struct Terms<C> {
     pub caches: CachesTerms,
-    pub charges: Option<Charges>,
+    pub charges: C,
 }
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct CachesTerms {
+    /// The number of bytes of storage included in the plan.
+    pub included_bytes: u64,
+    /// The price of a GiB-month of storage beyond the included amount, or
+    /// `None` if the plan has no overage.
+    pub overage_price: Option<Money>,
+    /// Whether the account can have private caches.
+    pub allows_private: bool,
+}
+
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct NoCharges;
 
 #[derive(
     Debug,
@@ -45,25 +76,6 @@ pub struct PaymentTerms {
     #[serde(with = "secs")]
     #[schemars(with = "u64")]
     pub due_after: Duration,
-}
-
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-pub struct CachesTerms {
-    /// The number of bytes of storage included in the plan.
-    pub included_bytes: u64,
-    /// The price of a GiB-month of storage beyond the included amount, or
-    /// `None` if the plan has no overage.
-    pub overage_price: Option<Money>,
-    /// Whether the account can have private caches.
-    pub allows_private: bool,
 }
 
 /// Serializes a [`Duration`] as its number of whole seconds.

@@ -77,13 +77,7 @@ pub use permission::{
     ResourceNotWithinError,
     Unset,
 };
-pub use plans::{
-    BasePlan,
-    BasePlanFromStrError,
-    PaidPlan,
-    PaidPlanFromStrError,
-    Plan,
-};
+pub use plans::{Plan, PlanName, PlanNameFromStrError};
 pub use principal::Principal;
 pub use resource::{
     Addressable,
@@ -104,7 +98,7 @@ pub use secret_token::{
     SecretTokenKind,
 };
 pub use session::{Session, SessionId};
-pub use terms::{CachesTerms, Charges, PaymentTerms, Terms};
+pub use terms::{CachesTerms, Charges, NoCharges, PaymentTerms, Terms};
 pub use timestamp::Timestamp;
 pub use token::{Token, TokenId, TokenOwner};
 pub use unique::{RepeatedElement, Unique};
